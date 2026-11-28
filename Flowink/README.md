@@ -11,7 +11,10 @@ FlowInk adalah editor flowchart dan mind map berbasis browser yang berjalan sepe
 **Demo Langsung:** `[https://flowink-studio.vercel.app/]`
 
 
-<!-- ![Pratinjau FlowInk](./screenshot.png) -->
+<img width="1279" height="546" alt="Screenshot 2026-11-29 004531" src="https://github.com/user-attachments/assets/99031482-06fb-4411-bcd7-59c976b7eb2e" />
+<img width="1279" height="547" alt="Screenshot 2026-11-29 004555" src="https://github.com/user-attachments/assets/286fc591-1c99-4762-849c-c87db616350d" />
+<img width="1279" height="545" alt="Screenshot 2026-11-29 004617" src="https://github.com/user-attachments/assets/fb263a2b-0ef5-40d7-8522-037697a738f7" />
+
 
 ### Fitur Utama
 
@@ -226,6 +229,4 @@ This project is released under the **MIT License**.
 
 ---
 
-Made by Awan.<img width="1279" height="546" alt="Screenshot 2026-11-29 004531" src="https://github.com/user-attachments/assets/99031482-06fb-4411-bcd7-59c976b7eb2e" />
-<img width="1279" height="547" alt="Screenshot 2026-11-29 004555" src="https://github.com/user-attachments/assets/286fc591-1c99-4762-849c-c87db616350d" />
-<img width="1279" height="545" alt="Screenshot 2026-11-29 004617" src="https://github.com/user-attachments/assets/fb263a2b-0ef5-40d7-8522-037697a738f7" />
+Made by Awan.
