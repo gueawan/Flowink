@@ -102,6 +102,8 @@ export type ArrowMode = 'end' | 'both' | 'none';
 
 export type EdgeRouting = 'orthogonal' | 'curved' | 'straight';
 
+export type EdgeLineShape = 'orthogonal' | 'curved' | 'straight' | 'free';
+
 export type LayoutDirection = 'TB' | 'LR';
 
 export type DiagramThemeId =
@@ -273,6 +275,31 @@ export interface EdgeStyleOverride {
   stroke?: string;
   pattern?: EdgePattern;
   arrowMode?: ArrowMode;
+  routing?: EdgeLineShape;
+  waypoints?: Point[];
+}
+
+export interface FreeLine {
+  id: string;
+  startNodeId?: string | null;
+  startPoint: Point;
+  endNodeId?: string | null;
+  endPoint: Point;
+  waypoints: Point[];
+  routing: EdgeLineShape;
+  pattern: EdgePattern;
+  arrowMode: ArrowMode;
+  stroke?: string;
+  label?: string;
+}
+
+export interface ResolvedFreeLineRoute {
+  line: FreeLine;
+  start: Point;
+  end: Point;
+  points: Point[];
+  pathD: string;
+  labelPos: Point;
 }
 
 export interface LayoutNode extends ParsedNode {
@@ -334,6 +361,7 @@ export type ExportFormat = 'png' | 'jpg' | 'webp' | 'svg' | 'pdf' | 'json';
 
 export interface FlowInkProject {
   version: 1;
+  name?: string;
   mode: DiagramMode;
   code: string;
   direction: LayoutDirection;
@@ -343,6 +371,7 @@ export interface FlowInkProject {
   transparentCanvas: boolean;
   snapToGrid: boolean;
   customPalette?: CustomPalette;
+  manualPositions?: Record<string, Point>;
   manualOffsets: Record<string, ManualOffset>;
   nodeSizes: Record<string, NodeSizeOverride>;
   nodeStyles: Record<string, NodeStyleOverride>;
@@ -350,11 +379,20 @@ export interface FlowInkProject {
   groups: GroupBox[];
   texts: FloatingText[];
   images: CanvasImage[];
+  freeLines?: FreeLine[];
+}
+
+export interface RecentProjectEntry {
+  id: string;
+  name: string;
+  savedAt: number;
+  project: FlowInkProject;
 }
 
 export interface SelectionState {
   nodeIds: string[];
   edgeId: string | null;
+  freeLineId: string | null;
   groupId: string | null;
   textIds: string[];
   imageIds: string[];
@@ -363,6 +401,7 @@ export interface SelectionState {
 export const EMPTY_SELECTION: SelectionState = {
   nodeIds: [],
   edgeId: null,
+  freeLineId: null,
   groupId: null,
   textIds: [],
   imageIds: [],

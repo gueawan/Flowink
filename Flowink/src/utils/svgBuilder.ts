@@ -6,8 +6,10 @@ import {
   EdgePattern,
   EdgeStyleOverride,
   FloatingText,
+  FreeLine,
   GroupBox,
   GroupTint,
+  LayoutDirection,
   LayoutEdge,
   LayoutNode,
   LayoutResult,
@@ -15,7 +17,11 @@ import {
   NodeStyleOverride,
   TextFontFamily,
 } from '../types/diagram';
-import { measureFloatingText, wrapLabelLines } from '../engine/layout';
+import {
+  computeFreeLineRoute,
+  measureFloatingText,
+  wrapLabelLines,
+} from '../engine/layout';
 import { ExtendedShapeGeometry, getExtendedShapeGeometry } from '../data/shapes';
 
 export function getTextFontStack(font: TextFontFamily): string {
@@ -213,11 +219,13 @@ export interface StandaloneSvgOptions {
   layout: LayoutResult;
   theme: DiagramTheme;
   mode: DiagramMode;
+  direction?: LayoutDirection;
   nodeStyles: Record<string, NodeStyleOverride>;
   edgeStyles: Record<string, EdgeStyleOverride>;
   groups?: GroupBox[];
   texts?: FloatingText[];
   images?: CanvasImage[];
+  freeLines?: FreeLine[];
   backgroundColor: string | null;
   padding?: number;
 }
@@ -231,11 +239,13 @@ export function buildStandaloneSvg(opts: StandaloneSvgOptions): {
     layout,
     theme,
     mode,
+    direction = 'TB',
     nodeStyles,
     edgeStyles,
     groups = [],
     texts = [],
     images = [],
+    freeLines = [],
     backgroundColor,
     padding = 48,
   } = opts;
@@ -246,11 +256,40 @@ export function buildStandaloneSvg(opts: StandaloneSvgOptions): {
   const width = Math.max(320, Math.ceil(bounds.width + padding * 2));
   const height = Math.max(200, Math.ceil(bounds.height + padding * 2));
 
+  const nodeById = new Map<string, LayoutNode>();
+  for (const n of nodes) nodeById.set(n.id, n);
+
   const uniqueEdgeColors = new Set<string>([theme.edgeStroke]);
   const resolvedEdges = edges.map((e) => {
     const st = resolveEdgeStyle(e, theme, edgeStyles[e.id]);
     uniqueEdgeColors.add(st.stroke);
     return { edge: e, style: st };
+  });
+
+  const resolvedFreeLines = freeLines.map((fl) => {
+    const route = computeFreeLineRoute(fl, nodeById, direction);
+    const stroke = fl.stroke ?? theme.edgeStroke;
+    uniqueEdgeColors.add(stroke);
+    let strokeWidth = 2.25;
+    let dashArray: string | undefined;
+    if (fl.pattern === 'thick') {
+      strokeWidth = 4;
+    } else if (fl.pattern === 'dashed') {
+      dashArray = '8 6';
+    } else if (fl.pattern === 'dotted') {
+      dashArray = '2.5 5';
+      strokeWidth = 2.5;
+    }
+    return {
+      route,
+      style: {
+        stroke,
+        pattern: fl.pattern,
+        arrowMode: fl.arrowMode,
+        strokeWidth,
+        dashArray,
+      },
+    };
   });
 
   const markersMarkup = Array.from(uniqueEdgeColors)
@@ -310,6 +349,35 @@ export function buildStandaloneSvg(opts: StandaloneSvgOptions): {
 
       return `<g>
       <path d="${edge.pathD}" fill="none" stroke="${escapeXml(style.stroke)}" stroke-width="${style.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}${endMarker}${startMarker} />
+      ${labelMarkup}
+    </g>`;
+    })
+    .join('\n    ');
+
+  const freeLinesMarkup = resolvedFreeLines
+    .map(({ route, style }) => {
+      const endMarker =
+        style.arrowMode === 'end' || style.arrowMode === 'both'
+          ? ` marker-end="url(#${colorToMarkerId('arrow-end', style.stroke)})"`
+          : '';
+      const startMarker =
+        style.arrowMode === 'both'
+          ? ` marker-start="url(#${colorToMarkerId('arrow-start', style.stroke)})"`
+          : '';
+      const dashAttr = style.dashArray ? ` stroke-dasharray="${style.dashArray}"` : '';
+      let labelMarkup = '';
+      if (route.line.label) {
+        const labelW = Math.max(40, route.line.label.length * 7.8 + 18);
+        const labelH = 24;
+        const lx = route.labelPos.x - labelW / 2;
+        const ly = route.labelPos.y - labelH / 2;
+        labelMarkup = [
+          `<rect x="${lx.toFixed(1)}" y="${ly.toFixed(1)}" width="${labelW.toFixed(1)}" height="${labelH}" rx="6" fill="${escapeXml(theme.edgeLabelBg)}" stroke="${escapeXml(theme.edgeLabelBorder)}" stroke-width="1.5" />`,
+          `<text x="${route.labelPos.x.toFixed(1)}" y="${(route.labelPos.y + 4.5).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="${escapeXml(theme.edgeLabelText)}" class="flowink-text">${escapeXml(route.line.label)}</text>`,
+        ].join('');
+      }
+      return `<g>
+      <path d="${route.pathD}" fill="none" stroke="${escapeXml(style.stroke)}" stroke-width="${style.strokeWidth}" stroke-linecap="round" stroke-linejoin="round"${dashAttr}${endMarker}${startMarker} />
       ${labelMarkup}
     </g>`;
     })
@@ -508,6 +576,7 @@ export function buildStandaloneSvg(opts: StandaloneSvgOptions): {
   </g>
   <g id="flowink-edges">
     ${edgesMarkup}
+    ${freeLinesMarkup}
   </g>
   <g id="flowink-nodes">
     ${nodesMarkup}

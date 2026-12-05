@@ -8,20 +8,25 @@ import {
   CustomPalette,
   DiagramMode,
   DiagramThemeId,
+  EdgeLineShape,
   EdgePattern,
   EdgeRouting,
   EMPTY_SELECTION,
   FloatingText,
   FlowInkProject,
+  FreeLine,
   GroupBox,
   GroupTint,
   LanguageCode,
   LayoutDirection,
+  LayoutEdge,
   LayoutNode,
   ManualOffset,
   NodeShape,
   NodeSizeOverride,
   NodeStyleOverride,
+  Point,
+  RecentProjectEntry,
   SelectionState,
 } from './types/diagram';
 import {
@@ -36,10 +41,12 @@ import { getShapeDefinition, isCoreSyntaxShape } from './data/shapes';
 import {
   addEdgeToCode,
   addNodeToCode,
+  convertMermaidToFlowInk,
   deleteEdgeFromCode,
   deleteNodesFromCode,
   duplicateNodesInCode,
   generateUniqueNodeLabel,
+  isMermaidSyntax,
   normalizeNodeId,
   parseDiagram,
   reverseEdgeInCode,
@@ -47,7 +54,11 @@ import {
   updateNodeLabelInCode,
   updateNodeShapeInCode,
 } from './engine/parser';
-import { computeAlignedOffsets, computeDiagramLayout } from './engine/layout';
+import {
+  computeAlignedOffsets,
+  computeDiagramLayout,
+  snapshotLockedPositions,
+} from './engine/layout';
 import { importFlowInkJson } from './engine/jsonImport';
 import {
   canRedo as canRedoHistory,
@@ -60,18 +71,23 @@ import {
   undoHistory,
 } from './engine/history';
 import { isDarkHex, resolveEdgeStyle, resolveNodeStyle } from './utils/svgBuilder';
+import { exportProjectJson, parseImportedProjectJson } from './utils/exporter';
 import { compressImageFileToDataUrl, isImageFile } from './utils/imageUtils';
 import {
+  DEFAULT_PROJECT_NAME,
+  deleteRecentProject,
   loadCustomCursorFromStorage,
   loadDarkModeFromStorage,
   loadLanguageFromStorage,
   loadProjectFromStorage,
+  loadRecentProjects,
   loadSavedCustomPalette,
   loadSkipCoverFromStorage,
   saveCustomCursorToStorage,
   saveCustomPaletteToStorage,
   saveDarkModeToStorage,
   saveLanguageToStorage,
+  saveProjectToRecents,
   saveProjectToStorage,
   saveSkipCoverToStorage,
 } from './utils/storage';
@@ -94,6 +110,7 @@ import { ExportModal } from './components/ExportModal';
 import { PasteJsonModal } from './components/PasteJsonModal';
 import { TemplateGalleryModal } from './components/TemplateGalleryModal';
 import { InfoModal } from './components/InfoModal';
+import { ConfirmNewModal } from './components/ConfirmNewModal';
 import { MobileNavBar } from './components/MobileNavBar';
 import { Toast, ToastMessage } from './components/Toast';
 
@@ -169,12 +186,17 @@ export default function App() {
 
   const [selection, setSelection] = useState<SelectionState>(EMPTY_SELECTION);
   const [canvasMode, setCanvasMode] = useState(false);
+  const [mobileToolsOpen, setMobileToolsOpen] = useState(true);
   const [activeTool, setActiveTool] = useState<CanvasTool>('select');
   const [activeShape, setActiveShape] = useState<NodeShape>('process');
   const [exportOpen, setExportOpen] = useState(false);
   const [pasteJsonOpen, setPasteJsonOpen] = useState(false);
   const [templatesOpen, setTemplatesOpen] = useState(false);
   const [infoOpen, setInfoOpen] = useState(false);
+  const [confirmNewOpen, setConfirmNewOpen] = useState(false);
+  const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>(() =>
+    loadRecentProjects()
+  );
   const [mobileTab, setMobileTab] = useState<'editor' | 'canvas'>('canvas');
   const [editorCollapsed, setEditorCollapsed] = useState(false);
   const [splitPercent, setSplitPercent] = useState(38);
@@ -218,6 +240,11 @@ export default function App() {
   useEffect(() => {
     saveProjectToStorage(project);
   }, [project]);
+
+  useEffect(() => {
+    const titleName = project.name?.trim() || t.untitledFlow;
+    document.title = `${titleName} | FlowInk`;
+  }, [project.name, t.untitledFlow]);
 
   useEffect(() => {
     saveLanguageToStorage(language);
@@ -372,6 +399,8 @@ export default function App() {
     [project.code, project.mode]
   );
 
+  const freeLines = project.freeLines ?? [];
+
   const layout = useMemo(
     () =>
       computeDiagramLayout({
@@ -380,12 +409,15 @@ export default function App() {
         mode: project.mode,
         direction: project.direction,
         routing: project.routing,
+        manualPositions: project.manualPositions,
         manualOffsets: project.manualOffsets,
         nodeSizes: project.nodeSizes,
         nodeStyles: project.nodeStyles,
+        edgeStyles: project.edgeStyles,
         groups: project.groups,
         texts: project.texts,
         images: project.images,
+        freeLines,
       }),
     [
       parseResult.nodes,
@@ -393,12 +425,15 @@ export default function App() {
       project.mode,
       project.direction,
       project.routing,
+      project.manualPositions,
       project.manualOffsets,
       project.nodeSizes,
       project.nodeStyles,
+      project.edgeStyles,
       project.groups,
       project.texts,
       project.images,
+      freeLines,
     ]
   );
 
@@ -430,6 +465,14 @@ export default function App() {
         ? layout.edges.find((e) => e.id === selection.edgeId) ?? null
         : null,
     [selection.edgeId, layout.edges]
+  );
+
+  const selectedFreeLine = useMemo(
+    () =>
+      selection.freeLineId
+        ? freeLines.find((fl) => fl.id === selection.freeLineId) ?? null
+        : null,
+    [selection.freeLineId, freeLines]
   );
 
   const selectedGroup = useMemo(
@@ -486,61 +529,43 @@ export default function App() {
         syntaxShape
       );
 
-      const nextNodeStyles: Record<string, NodeStyleOverride> = isCoreSyntaxShape(shape)
-        ? project.nodeStyles
-        : {
-            ...project.nodeStyles,
-            [newNodeId]: { ...project.nodeStyles[newNodeId], shape },
-          };
-
-      let extraOffset: ManualOffset | undefined;
+      // Freeze all existing nodes in place so adding a shape never shifts existing shapes
+      const lockedPositions = snapshotLockedPositions(layout.nodes);
       if (worldPos) {
-        const nextParsed = parseDiagram(nextCode, project.mode);
-        const nextLayout = computeDiagramLayout({
-          nodes: nextParsed.nodes,
-          edges: nextParsed.edges,
-          mode: project.mode,
-          direction: project.direction,
-          routing: project.routing,
-          manualOffsets: project.manualOffsets,
-          nodeSizes: project.nodeSizes,
-          nodeStyles: nextNodeStyles,
-          groups: project.groups,
-          texts: project.texts,
-          images: project.images,
-        });
-        const created = nextLayout.nodes.find((n) => n.id === newNodeId);
-        if (created) {
-          extraOffset = {
-            dx: Math.round(worldPos.x - created.autoX),
-            dy: Math.round(worldPos.y - created.autoY),
-          };
-        }
+        lockedPositions[newNodeId] = {
+          x: Math.round(worldPos.x),
+          y: Math.round(worldPos.y),
+        };
+      } else if (layout.nodes.length > 0) {
+        lockedPositions[newNodeId] = {
+          x: Math.round((layout.bounds.minX + layout.bounds.maxX) / 2 + 40),
+          y: Math.round(layout.bounds.maxY + 72),
+        };
       }
 
       modeCodeCacheRef.current[project.mode] = nextCode;
       commitProject((prev) => ({
         ...prev,
         code: nextCode,
+        manualPositions: lockedPositions,
+        manualOffsets: {},
         nodeStyles: isCoreSyntaxShape(shape)
           ? prev.nodeStyles
           : {
               ...prev.nodeStyles,
               [newNodeId]: { ...prev.nodeStyles[newNodeId], shape },
             },
-        manualOffsets: extraOffset
-          ? { ...prev.manualOffsets, [newNodeId]: extraOffset }
-          : prev.manualOffsets,
       }));
       setSelection({
         nodeIds: [newNodeId],
         edgeId: null,
+        freeLineId: null,
         groupId: null,
         textIds: [],
         imageIds: [],
       });
     },
-    [parseResult.nodes, project, commitProject]
+    [parseResult.nodes, project.code, project.mode, layout.nodes, layout.bounds, commitProject]
   );
 
   const handleQuickAddGroup = useCallback(
@@ -583,6 +608,7 @@ export default function App() {
       setSelection({
         nodeIds: [],
         edgeId: null,
+        freeLineId: null,
         groupId: newGroup.id,
         textIds: [],
         imageIds: [],
@@ -644,6 +670,7 @@ export default function App() {
       setSelection({
         nodeIds: [],
         edgeId: null,
+        freeLineId: null,
         groupId: null,
         textIds: [newText.id],
         imageIds: [],
@@ -725,6 +752,7 @@ export default function App() {
           setSelection({
             nodeIds: [],
             edgeId: null,
+            freeLineId: null,
             groupId: null,
             textIds: [],
             imageIds: [createdImages[createdImages.length - 1].id],
@@ -906,10 +934,169 @@ export default function App() {
       if (!src || !tgt || src.id === tgt.id) return;
       const nextCode = addEdgeToCode(project.code, project.mode, src, tgt);
       if (nextCode === project.code) return;
+      const lockedPositions = snapshotLockedPositions(layout.nodes);
       modeCodeCacheRef.current[project.mode] = nextCode;
-      commitProject((prev) => ({ ...prev, code: nextCode }));
+      commitProject((prev) => ({
+        ...prev,
+        code: nextCode,
+        manualPositions: lockedPositions,
+        manualOffsets: {},
+      }));
     },
-    [parseResult.nodes, project.code, project.mode, commitProject]
+    [parseResult.nodes, project.code, project.mode, layout.nodes, commitProject]
+  );
+
+  const handleAddFreeLine = useCallback(
+    (line: FreeLine) => {
+      commitProject((prev) => ({
+        ...prev,
+        freeLines: [...(prev.freeLines ?? []), line],
+      }));
+      setSelection({
+        nodeIds: [],
+        edgeId: null,
+        freeLineId: line.id,
+        groupId: null,
+        textIds: [],
+        imageIds: [],
+      });
+      setActiveTool('select');
+    },
+    [commitProject]
+  );
+
+  const handleUpdateFreeLineLive = useCallback(
+    (lineId: string, patch: Partial<FreeLine>) => {
+      replaceProjectLive((prev) => ({
+        ...prev,
+        freeLines: (prev.freeLines ?? []).map((fl) =>
+          fl.id === lineId ? { ...fl, ...patch } : fl
+        ),
+      }));
+    },
+    [replaceProjectLive]
+  );
+
+  const handleUpdateFreeLineCommit = useCallback(
+    (lineId: string, patch: Partial<FreeLine>) => {
+      commitProject((prev) => ({
+        ...prev,
+        freeLines: (prev.freeLines ?? []).map((fl) =>
+          fl.id === lineId ? { ...fl, ...patch } : fl
+        ),
+      }));
+    },
+    [commitProject]
+  );
+
+  const handleUpdateEdgeWaypointsLive = useCallback(
+    (edgeId: string, waypoints: Point[]) => {
+      replaceProjectLive((prev) => ({
+        ...prev,
+        edgeStyles: {
+          ...prev.edgeStyles,
+          [edgeId]: {
+            ...prev.edgeStyles[edgeId],
+            waypoints,
+          },
+        },
+      }));
+    },
+    [replaceProjectLive]
+  );
+
+  const handleCommitEdgeWaypoints = useCallback(
+    (edgeId: string, waypoints: Point[]) => {
+      commitProject((prev) => ({
+        ...prev,
+        edgeStyles: {
+          ...prev.edgeStyles,
+          [edgeId]: {
+            ...prev.edgeStyles[edgeId],
+            waypoints,
+          },
+        },
+      }));
+    },
+    [commitProject]
+  );
+
+  const handleCommitFreeLineWaypoints = useCallback(
+    (lineId: string, waypoints: Point[]) => {
+      handleUpdateFreeLineCommit(lineId, { waypoints });
+    },
+    [handleUpdateFreeLineCommit]
+  );
+
+  const handleConvertEdgeToFreeLine = useCallback(
+    (edge: LayoutEdge, end: 'start' | 'end', worldPt: Point) => {
+      const lockedPositions = snapshotLockedPositions(layout.nodes);
+      const nextCode = deleteEdgeFromCode(project.code, project.mode, edge);
+      const ov = project.edgeStyles[edge.id];
+      const newLine: FreeLine = {
+        id: `fl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        startNodeId: end === 'start' ? null : edge.source,
+        startPoint:
+          end === 'start' ? worldPt : edge.points[0] ?? { x: 0, y: 0 },
+        endNodeId: end === 'end' ? null : edge.target,
+        endPoint:
+          end === 'end'
+            ? worldPt
+            : edge.points[edge.points.length - 1] ?? { x: 80, y: 0 },
+        label: edge.label,
+        routing: ov?.routing ?? project.routing,
+        pattern: ov?.pattern ?? edge.pattern,
+        arrowMode: ov?.arrowMode ?? edge.arrowMode,
+        stroke: ov?.stroke,
+        waypoints: ov?.waypoints ? [...ov.waypoints] : [],
+      };
+      modeCodeCacheRef.current[project.mode] = nextCode;
+      commitProject((prev) => {
+        const nextEdgeStyles = { ...prev.edgeStyles };
+        delete nextEdgeStyles[edge.id];
+        return {
+          ...prev,
+          code: nextCode,
+          manualPositions: lockedPositions,
+          manualOffsets: {},
+          edgeStyles: nextEdgeStyles,
+          freeLines: [...(prev.freeLines ?? []), newLine],
+        };
+      });
+      setSelection({
+        nodeIds: [],
+        edgeId: null,
+        freeLineId: newLine.id,
+        groupId: null,
+        textIds: [],
+        imageIds: [],
+      });
+    },
+    [layout.nodes, project.code, project.mode, project.edgeStyles, project.routing, commitProject]
+  );
+
+  const handleReconnectEdge = useCallback(
+    (edge: LayoutEdge, end: 'start' | 'end', targetNodeId: string) => {
+      const srcId = end === 'start' ? targetNodeId : edge.source;
+      const tgtId = end === 'end' ? targetNodeId : edge.target;
+      if (srcId === tgtId) return;
+      const src = parseResult.nodes.find((n) => n.id === srcId);
+      const tgt = parseResult.nodes.find((n) => n.id === tgtId);
+      if (!src || !tgt) return;
+
+      const lockedPositions = snapshotLockedPositions(layout.nodes);
+      const removed = deleteEdgeFromCode(project.code, project.mode, edge);
+      const nextCode = addEdgeToCode(removed, project.mode, src, tgt);
+      modeCodeCacheRef.current[project.mode] = nextCode;
+      commitProject((prev) => ({
+        ...prev,
+        code: nextCode,
+        manualPositions: lockedPositions,
+        manualOffsets: {},
+      }));
+      setSelection(EMPTY_SELECTION);
+    },
+    [parseResult.nodes, layout.nodes, project.code, project.mode, commitProject]
   );
 
   const handleAlign = useCallback(
@@ -936,9 +1123,9 @@ export default function App() {
     }
 
     let nextCode = project.code;
-    let nextOffsets = { ...project.manualOffsets };
-    let nextSizes = { ...project.nodeSizes };
-    let nextStyles = { ...project.nodeStyles };
+    const lockedPositions = snapshotLockedPositions(layout.nodes);
+    const nextSizes = { ...project.nodeSizes };
+    const nextStyles = { ...project.nodeStyles };
     const newNodeIds: string[] = [];
 
     if (selectedNodes.length > 0) {
@@ -950,7 +1137,6 @@ export default function App() {
       );
       if (clonedMap.length > 0) {
         nextCode = dupCode;
-        const nextParsed = parseDiagram(nextCode, project.mode);
         for (const pair of clonedMap) {
           if (project.nodeSizes[pair.originalId]) {
             nextSizes[pair.newId] = { ...project.nodeSizes[pair.originalId] };
@@ -958,29 +1144,11 @@ export default function App() {
           if (project.nodeStyles[pair.originalId]) {
             nextStyles[pair.newId] = { ...project.nodeStyles[pair.originalId] };
           }
-        }
-
-        const previewLayout = computeDiagramLayout({
-          nodes: nextParsed.nodes,
-          edges: nextParsed.edges,
-          mode: project.mode,
-          direction: project.direction,
-          routing: project.routing,
-          manualOffsets: project.manualOffsets,
-          nodeSizes: nextSizes,
-          nodeStyles: nextStyles,
-          groups: project.groups,
-          texts: project.texts,
-          images: project.images,
-        });
-
-        for (const pair of clonedMap) {
           const origNode = layout.nodes.find((n) => n.id === pair.originalId);
-          const cloneNode = previewLayout.nodes.find((n) => n.id === pair.newId);
-          if (origNode && cloneNode) {
-            nextOffsets[pair.newId] = {
-              dx: Math.round(origNode.x + 24 - cloneNode.autoX),
-              dy: Math.round(origNode.y + 24 - cloneNode.autoY),
+          if (origNode) {
+            lockedPositions[pair.newId] = {
+              x: Math.round(origNode.x + 24),
+              y: Math.round(origNode.y + 24),
             };
           }
           newNodeIds.push(pair.newId);
@@ -1006,7 +1174,8 @@ export default function App() {
     commitProject((prev) => ({
       ...prev,
       code: nextCode,
-      manualOffsets: nextOffsets,
+      manualPositions: selectedNodes.length > 0 ? lockedPositions : prev.manualPositions,
+      manualOffsets: selectedNodes.length > 0 ? {} : prev.manualOffsets,
       nodeSizes: nextSizes,
       nodeStyles: nextStyles,
       texts: clonedTexts.length > 0 ? [...prev.texts, ...clonedTexts] : prev.texts,
@@ -1016,6 +1185,7 @@ export default function App() {
     setSelection({
       nodeIds: newNodeIds,
       edgeId: null,
+      freeLineId: null,
       groupId: null,
       textIds: clonedTexts.map((c) => c.id),
       imageIds: clonedImages.map((c) => c.id),
@@ -1042,6 +1212,11 @@ export default function App() {
       const idsToDelete = new Set(selection.nodeIds);
       const textIdsToDelete = new Set(selection.textIds);
       const imageIdsToDelete = new Set(selection.imageIds);
+      // Freeze remaining shapes at their exact current coordinates (0px shift!)
+      const lockedPositions =
+        selection.nodeIds.length > 0
+          ? snapshotLockedPositions(layout.nodes, idsToDelete)
+          : undefined;
       const nextCode =
         selection.nodeIds.length > 0
           ? deleteNodesFromCode(
@@ -1053,22 +1228,31 @@ export default function App() {
           : project.code;
       modeCodeCacheRef.current[project.mode] = nextCode;
       commitProject((prev) => {
-        const nextOffsets = { ...prev.manualOffsets };
         const nextSizes = { ...prev.nodeSizes };
         const nextStyles = { ...prev.nodeStyles };
         for (const id of idsToDelete) {
-          delete nextOffsets[id];
           delete nextSizes[id];
           delete nextStyles[id];
         }
+        const nextFreeLines = (prev.freeLines ?? []).map((fl) => ({
+          ...fl,
+          startNodeId:
+            fl.startNodeId && idsToDelete.has(fl.startNodeId)
+              ? null
+              : fl.startNodeId,
+          endNodeId:
+            fl.endNodeId && idsToDelete.has(fl.endNodeId) ? null : fl.endNodeId,
+        }));
         return {
           ...prev,
           code: nextCode,
-          manualOffsets: nextOffsets,
+          manualPositions: lockedPositions ?? prev.manualPositions,
+          manualOffsets: lockedPositions ? {} : prev.manualOffsets,
           nodeSizes: nextSizes,
           nodeStyles: nextStyles,
           texts: prev.texts.filter((item) => !textIdsToDelete.has(item.id)),
           images: prev.images.filter((item) => !imageIdsToDelete.has(item.id)),
+          freeLines: nextFreeLines,
         };
       });
       setSelection(EMPTY_SELECTION);
@@ -1076,6 +1260,7 @@ export default function App() {
     }
 
     if (selectedEdge) {
+      const lockedPositions = snapshotLockedPositions(layout.nodes);
       const nextCode = deleteEdgeFromCode(project.code, project.mode, selectedEdge);
       modeCodeCacheRef.current[project.mode] = nextCode;
       commitProject((prev) => {
@@ -1084,9 +1269,20 @@ export default function App() {
         return {
           ...prev,
           code: nextCode,
+          manualPositions: lockedPositions,
+          manualOffsets: {},
           edgeStyles: nextEdgeStyles,
         };
       });
+      setSelection(EMPTY_SELECTION);
+      return;
+    }
+
+    if (selectedFreeLine) {
+      commitProject((prev) => ({
+        ...prev,
+        freeLines: (prev.freeLines ?? []).filter((fl) => fl.id !== selectedFreeLine.id),
+      }));
       setSelection(EMPTY_SELECTION);
       return;
     }
@@ -1103,7 +1299,9 @@ export default function App() {
     selection.textIds,
     selection.imageIds,
     selectedEdge,
+    selectedFreeLine,
     selectedGroup,
+    layout.nodes,
     project.code,
     project.mode,
     parseResult.nodes,
@@ -1111,29 +1309,266 @@ export default function App() {
   ]);
 
   const handleReverseEdge = useCallback(() => {
+    if (selectedFreeLine) {
+      handleUpdateFreeLineCommit(selectedFreeLine.id, {
+        startNodeId: selectedFreeLine.endNodeId,
+        startPoint: selectedFreeLine.endPoint,
+        endNodeId: selectedFreeLine.startNodeId,
+        endPoint: selectedFreeLine.startPoint,
+        waypoints: selectedFreeLine.waypoints
+          ? [...selectedFreeLine.waypoints].reverse()
+          : [],
+      });
+      notify(t.toastReversedEdge, 'success');
+      return;
+    }
     if (!selectedEdge) return;
+    const lockedPositions = snapshotLockedPositions(layout.nodes);
     const nextCode = reverseEdgeInCode(project.code, project.mode, selectedEdge);
     if (nextCode === project.code) return;
     modeCodeCacheRef.current[project.mode] = nextCode;
-    commitProject((prev) => ({ ...prev, code: nextCode }));
+    commitProject((prev) => ({
+      ...prev,
+      code: nextCode,
+      manualPositions: lockedPositions,
+      manualOffsets: {},
+    }));
     setSelection(EMPTY_SELECTION);
     notify(t.toastReversedEdge, 'success');
   }, [
+    selectedFreeLine,
     selectedEdge,
+    layout.nodes,
     project.code,
     project.mode,
+    handleUpdateFreeLineCommit,
     commitProject,
     notify,
     t.toastReversedEdge,
   ]);
 
-  // Global keyboard shortcuts (Undo/Redo, Duplicate, Delete, Escape, Canvas tool hotkeys)
+  // ============================================================================
+  // File / Berkas Menu Handlers
+  // ============================================================================
+
+  const handleRenameProject = useCallback(
+    (nextName: string) => {
+      const cleaned = nextName.trim() || DEFAULT_PROJECT_NAME;
+      commitProject((prev) => ({ ...prev, name: cleaned }));
+      notify(t.toastRenamedProject, 'success');
+    },
+    [commitProject, notify, t.toastRenamedProject]
+  );
+
+  const handleConfirmNewProject = useCallback(() => {
+    modeCodeCacheRef.current[project.mode] = '';
+    setSelection(EMPTY_SELECTION);
+    setConfirmNewOpen(false);
+    commitProject((prev) => ({
+      ...prev,
+      name: DEFAULT_PROJECT_NAME,
+      code: '',
+      manualPositions: {},
+      manualOffsets: {},
+      nodeSizes: {},
+      nodeStyles: {},
+      edgeStyles: {},
+      groups: [],
+      texts: [],
+      images: [],
+      freeLines: [],
+    }));
+    setFitTrigger((n) => n + 1);
+    notify(t.toastCanvasCleared, 'success');
+  }, [project.mode, commitProject, notify, t.toastCanvasCleared]);
+
+  const handleRequestNewProject = useCallback(() => {
+    const hasContent =
+      layout.nodes.length > 0 ||
+      project.code.trim().length > 0 ||
+      project.groups.length > 0 ||
+      project.texts.length > 0 ||
+      project.images.length > 0 ||
+      (project.freeLines?.length ?? 0) > 0;
+    if (hasContent) {
+      setConfirmNewOpen(true);
+    } else {
+      handleConfirmNewProject();
+    }
+  }, [
+    layout.nodes.length,
+    project.code,
+    project.groups.length,
+    project.texts.length,
+    project.images.length,
+    project.freeLines,
+    handleConfirmNewProject,
+  ]);
+
+  const handleImportFile = useCallback(
+    (file: File) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        const raw = String(reader.result ?? '');
+        const lower = file.name.toLowerCase();
+        const baseFileName = file.name
+          .replace(/\.flowink\.json$/i, '')
+          .replace(/\.(json|txt|mmd)$/i, '')
+          .trim();
+
+        if (lower.endsWith('.json')) {
+          try {
+            const imported = parseImportedProjectJson(raw);
+            if (!imported.name || imported.name === DEFAULT_PROJECT_NAME) {
+              imported.name = baseFileName || DEFAULT_PROJECT_NAME;
+            }
+            modeCodeCacheRef.current[imported.mode] = imported.code;
+            setSelection(EMPTY_SELECTION);
+            triggerLayoutAnimation();
+            commitProject(() => imported);
+            setFitTrigger((n) => n + 1);
+            notify(t.toastImportedFile, 'success');
+            return;
+          } catch {
+            const aiResult = importFlowInkJson(raw, project);
+            if (aiResult.ok) {
+              const nextProj: FlowInkProject = {
+                ...aiResult.project,
+                name: baseFileName || aiResult.project.name || DEFAULT_PROJECT_NAME,
+              };
+              modeCodeCacheRef.current[nextProj.mode] = nextProj.code;
+              setSelection(EMPTY_SELECTION);
+              triggerLayoutAnimation();
+              commitProject(() => nextProj);
+              setFitTrigger((n) => n + 1);
+              notify(t.toastJsonImported, 'success');
+              return;
+            }
+            notify(`${t.toastJsonInvalid} ${aiResult.error}`, 'error');
+            return;
+          }
+        }
+
+        // Plain flowchart (.txt) or Mermaid (.mmd)
+        const trimmed = raw.trim();
+        if (!trimmed) return;
+        const converted = isMermaidSyntax(trimmed)
+          ? convertMermaidToFlowInk(trimmed)
+          : { code: trimmed, converted: false, direction: undefined };
+        modeCodeCacheRef.current.flowchart = converted.code;
+        setSelection(EMPTY_SELECTION);
+        triggerLayoutAnimation();
+        commitProject((prev) => ({
+          ...prev,
+          name: baseFileName || prev.name || DEFAULT_PROJECT_NAME,
+          mode: 'flowchart',
+          code: converted.code,
+          direction: converted.direction ?? prev.direction,
+          manualPositions: {},
+          manualOffsets: {},
+          nodeSizes: {},
+          nodeStyles: {},
+          edgeStyles: {},
+          groups: [],
+          texts: [],
+          images: [],
+          freeLines: [],
+        }));
+        setFitTrigger((n) => n + 1);
+        notify(
+          converted.converted ? t.toastMermaidImported : t.toastImportedFile,
+          'success'
+        );
+      };
+      reader.readAsText(file);
+    },
+    [
+      project,
+      triggerLayoutAnimation,
+      commitProject,
+      notify,
+      t.toastImportedFile,
+      t.toastJsonImported,
+      t.toastJsonInvalid,
+      t.toastMermaidImported,
+    ]
+  );
+
+  const handleSaveProject = useCallback(() => {
+    flushTextBurst();
+    const updated = saveProjectToRecents(project, 5);
+    setRecentProjects(updated);
+    saveProjectToStorage(project);
+    notify(t.toastSavedProject, 'success');
+  }, [flushTextBurst, project, notify, t.toastSavedProject]);
+
+  const handleSaveAsProject = useCallback(() => {
+    flushTextBurst();
+    exportProjectJson(project);
+    const updated = saveProjectToRecents(project, 5);
+    setRecentProjects(updated);
+    notify(t.toastExportedJson, 'success');
+  }, [flushTextBurst, project, notify, t.toastExportedJson]);
+
+  const handleMakeCopy = useCallback(() => {
+    flushTextBurst();
+    const baseName = (project.name?.trim() || DEFAULT_PROJECT_NAME).replace(
+      /\s*\(Copy\)$/i,
+      ''
+    );
+    const copyName = `${baseName} (Copy)`;
+    const copiedProject: FlowInkProject = { ...project, name: copyName };
+    commitProject(() => copiedProject);
+    const updated = saveProjectToRecents(copiedProject, 5);
+    setRecentProjects(updated);
+    notify(t.toastCopiedProject, 'success');
+  }, [flushTextBurst, project, commitProject, notify, t.toastCopiedProject]);
+
+  const handleLoadRecent = useCallback(
+    (entry: RecentProjectEntry) => {
+      modeCodeCacheRef.current[entry.project.mode] = entry.project.code;
+      setSelection(EMPTY_SELECTION);
+      triggerLayoutAnimation();
+      commitProject(() => entry.project);
+      setFitTrigger((n) => n + 1);
+      notify(`${t.toastLoadedRecent} (${entry.name})`, 'success');
+    },
+    [triggerLayoutAnimation, commitProject, notify, t.toastLoadedRecent]
+  );
+
+  const handleDeleteRecent = useCallback((id: string) => {
+    const updated = deleteRecentProject(id);
+    setRecentProjects(updated);
+  }, []);
+
+  const handlePrint = useCallback(() => {
+    window.print();
+  }, []);
+
+  // Global keyboard shortcuts (Save, Save As, Print, Undo/Redo, Duplicate, Delete, Escape, Canvas tool hotkeys)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (showCover) return;
       const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
 
-      if (mod && !e.altKey && e.key.toLowerCase() === 'z') {
+      if (mod && !e.altKey && key === 's') {
+        e.preventDefault();
+        if (e.shiftKey) {
+          handleSaveAsProject();
+        } else {
+          handleSaveProject();
+        }
+        return;
+      }
+
+      if (mod && !e.altKey && key === 'p') {
+        e.preventDefault();
+        handlePrint();
+        return;
+      }
+
+      if (mod && !e.altKey && key === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
           handleRedo();
@@ -1142,16 +1577,16 @@ export default function App() {
         }
         return;
       }
-      if (mod && !e.altKey && e.key.toLowerCase() === 'y') {
+      if (mod && !e.altKey && key === 'y') {
         e.preventDefault();
         handleRedo();
         return;
       }
 
-      if (exportOpen || pasteJsonOpen || templatesOpen || infoOpen) return;
+      if (exportOpen || pasteJsonOpen || templatesOpen || infoOpen || confirmNewOpen) return;
       if (isEditableElement(e.target)) return;
 
-      if (mod && e.key.toLowerCase() === 'd') {
+      if (mod && key === 'd') {
         if (
           selection.nodeIds.length > 0 ||
           selection.textIds.length > 0 ||
@@ -1169,6 +1604,7 @@ export default function App() {
           selection.textIds.length > 0 ||
           selection.imageIds.length > 0 ||
           selection.edgeId !== null ||
+          selection.freeLineId !== null ||
           selection.groupId !== null
         ) {
           e.preventDefault();
@@ -1184,11 +1620,11 @@ export default function App() {
       }
 
       if (canvasMode && !mod && !e.altKey) {
-        if (e.key.toLowerCase() === 'v') {
+        if (key === 'v') {
           setActiveTool('select');
-        } else if (e.key.toLowerCase() === 'h') {
+        } else if (key === 'h') {
           setActiveTool('pan');
-        } else if (e.key.toLowerCase() === 't') {
+        } else if (key === 't') {
           setActiveTool('add-text');
         }
       }
@@ -1202,8 +1638,12 @@ export default function App() {
     pasteJsonOpen,
     templatesOpen,
     infoOpen,
+    confirmNewOpen,
     canvasMode,
     selection,
+    handleSaveProject,
+    handleSaveAsProject,
+    handlePrint,
     handleUndo,
     handleRedo,
     handleDuplicateSelection,
@@ -1228,6 +1668,7 @@ export default function App() {
       code: cachedNextCode,
       direction: nextMode === 'mindmap' ? 'LR' : 'TB',
       routing: nextMode === 'mindmap' ? 'curved' : 'orthogonal',
+      manualPositions: {},
       manualOffsets: {},
     }));
     setFitTrigger((n) => n + 1);
@@ -1241,10 +1682,12 @@ export default function App() {
       setSelection(EMPTY_SELECTION);
       commitProject((prev) => ({
         ...prev,
+        name: tpl.name,
         mode: tpl.mode,
         code: tpl.code,
         direction: tpl.direction ?? (tpl.mode === 'mindmap' ? 'LR' : 'TB'),
         routing: tpl.routing ?? (tpl.mode === 'mindmap' ? 'curved' : 'orthogonal'),
+        manualPositions: {},
         manualOffsets: {},
         nodeSizes: {},
         nodeStyles: tpl.nodeStyles ? { ...tpl.nodeStyles } : {},
@@ -1252,6 +1695,7 @@ export default function App() {
         groups: [],
         texts: [],
         images: [],
+        freeLines: [],
       }));
       setFitTrigger((n) => n + 1);
       notify(`${t.toastLoadedTemplate} ${tpl.name}.`, 'success');
@@ -1273,6 +1717,7 @@ export default function App() {
     commitProject((prev) => ({
       ...prev,
       code: '',
+      manualPositions: {},
       manualOffsets: {},
       nodeSizes: {},
       nodeStyles: {},
@@ -1280,6 +1725,7 @@ export default function App() {
       groups: [],
       texts: [],
       images: [],
+      freeLines: [],
     }));
     setFitTrigger((n) => n + 1);
     notify(t.toastCanvasCleared, 'success');
@@ -1418,6 +1864,7 @@ export default function App() {
     triggerLayoutAnimation();
     commitProject((prev) => ({
       ...prev,
+      manualPositions: {},
       manualOffsets: {},
     }));
     notify(t.toastRestoredLayout, 'success');
@@ -1432,17 +1879,17 @@ export default function App() {
     );
     const nextId =
       project.mode === 'flowchart' ? normalizeNodeId(nextLabel) : node.id;
+    const lockedPositions = snapshotLockedPositions(layout.nodes);
+    if (nextId !== node.id && lockedPositions[node.id]) {
+      lockedPositions[nextId] = lockedPositions[node.id];
+      delete lockedPositions[node.id];
+    }
 
     modeCodeCacheRef.current[project.mode] = nextCode;
     commitProject((prev) => {
-      const nextOffsets = { ...prev.manualOffsets };
       const nextSizes = { ...prev.nodeSizes };
       const nextNodeStyles = { ...prev.nodeStyles };
       if (nextId !== node.id) {
-        if (nextOffsets[node.id]) {
-          nextOffsets[nextId] = nextOffsets[node.id];
-          delete nextOffsets[node.id];
-        }
         if (nextSizes[node.id]) {
           nextSizes[nextId] = nextSizes[node.id];
           delete nextSizes[node.id];
@@ -1455,7 +1902,8 @@ export default function App() {
       return {
         ...prev,
         code: nextCode,
-        manualOffsets: nextOffsets,
+        manualPositions: lockedPositions,
+        manualOffsets: {},
         nodeSizes: nextSizes,
         nodeStyles: nextNodeStyles,
       };
@@ -1541,6 +1989,12 @@ export default function App() {
   };
 
   const handleChangeEdgeLabel = (label: string) => {
+    if (selectedFreeLine) {
+      handleUpdateFreeLineCommit(selectedFreeLine.id, {
+        label: label.trim() || undefined,
+      });
+      return;
+    }
     if (!selectedEdge) return;
     const nextCode = updateEdgeInCode(project.code, project.mode, selectedEdge, {
       label,
@@ -1549,7 +2003,47 @@ export default function App() {
     commitProject((prev) => ({ ...prev, code: nextCode }));
   };
 
+  const handleChangeEdgeLineShape = (routing: EdgeLineShape) => {
+    if (selectedFreeLine) {
+      handleUpdateFreeLineCommit(selectedFreeLine.id, { routing });
+      return;
+    }
+    if (!selectedEdge) return;
+    commitProject((prev) => ({
+      ...prev,
+      edgeStyles: {
+        ...prev.edgeStyles,
+        [selectedEdge.id]: {
+          ...prev.edgeStyles[selectedEdge.id],
+          routing,
+        },
+      },
+    }));
+  };
+
+  const handleClearSelectedLineWaypoints = () => {
+    if (selectedFreeLine) {
+      handleUpdateFreeLineCommit(selectedFreeLine.id, { waypoints: [] });
+      return;
+    }
+    if (!selectedEdge) return;
+    commitProject((prev) => ({
+      ...prev,
+      edgeStyles: {
+        ...prev.edgeStyles,
+        [selectedEdge.id]: {
+          ...prev.edgeStyles[selectedEdge.id],
+          waypoints: [],
+        },
+      },
+    }));
+  };
+
   const handleChangeEdgePattern = (pattern: EdgePattern) => {
+    if (selectedFreeLine) {
+      handleUpdateFreeLineCommit(selectedFreeLine.id, { pattern });
+      return;
+    }
     if (!selectedEdge) return;
     const nextCode =
       project.mode === 'flowchart'
@@ -1570,6 +2064,10 @@ export default function App() {
   };
 
   const handleChangeEdgeArrowMode = (arrowMode: ArrowMode) => {
+    if (selectedFreeLine) {
+      handleUpdateFreeLineCommit(selectedFreeLine.id, { arrowMode });
+      return;
+    }
     if (!selectedEdge) return;
     const nextCode =
       project.mode === 'flowchart'
@@ -1590,6 +2088,10 @@ export default function App() {
   };
 
   const handleChangeEdgeStroke = (stroke: string) => {
+    if (selectedFreeLine) {
+      handleUpdateFreeLineCommit(selectedFreeLine.id, { stroke });
+      return;
+    }
     if (!selectedEdge) return;
     commitProject((prev) => ({
       ...prev,
@@ -1604,6 +2106,16 @@ export default function App() {
   };
 
   const handleResetEdgeStyle = () => {
+    if (selectedFreeLine) {
+      handleUpdateFreeLineCommit(selectedFreeLine.id, {
+        stroke: undefined,
+        pattern: 'solid',
+        arrowMode: 'end',
+        routing: project.routing,
+        waypoints: [],
+      });
+      return;
+    }
     if (!selectedEdge) return;
     commitProject((prev) => {
       const next = { ...prev.edgeStyles };
@@ -1642,14 +2154,11 @@ export default function App() {
     });
   };
 
-  const handleMobileTabChange = (
-    tab: 'editor' | 'canvas',
-    enableCanvasMode?: boolean
-  ) => {
+  const handleMobileTabChange = (tab: 'editor' | 'canvas') => {
     setMobileTab(tab);
-    if (enableCanvasMode !== undefined) {
-      setCanvasMode(enableCanvasMode);
-      if (!enableCanvasMode) setActiveTool('select');
+    if (tab === 'editor') {
+      setCanvasMode(false);
+      setActiveTool('select');
     }
   };
 
@@ -1669,6 +2178,17 @@ export default function App() {
       )}
 
       <TopToolbar
+        projectName={project.name ?? DEFAULT_PROJECT_NAME}
+        onRenameProject={handleRenameProject}
+        recentProjects={recentProjects}
+        onNewProject={handleRequestNewProject}
+        onImportFile={handleImportFile}
+        onLoadRecent={handleLoadRecent}
+        onDeleteRecent={handleDeleteRecent}
+        onSaveProject={handleSaveProject}
+        onSaveAsProject={handleSaveAsProject}
+        onMakeCopy={handleMakeCopy}
+        onPrint={handlePrint}
         mode={project.mode}
         onModeChange={handleModeChange}
         canvasMode={canvasMode}
@@ -1680,7 +2200,12 @@ export default function App() {
         direction={project.direction}
         onDirectionChange={(direction: LayoutDirection) => {
           triggerLayoutAnimation();
-          commitProject((prev) => ({ ...prev, direction }));
+          commitProject((prev) => ({
+            ...prev,
+            direction,
+            manualPositions: {},
+            manualOffsets: {},
+          }));
           setFitTrigger((n) => n + 1);
         }}
         routing={project.routing}
@@ -1727,10 +2252,11 @@ export default function App() {
       {/* Main Split / Canvas Workspace */}
       <main
         ref={workspaceRef}
-        className="flex-1 min-h-0 flex px-3 sm:px-4 pt-1 pb-[76px] md:pb-4 gap-0 overflow-hidden"
+        className="flex-1 min-h-0 flex px-1.5 sm:px-4 pt-1 pb-[68px] md:pb-4 gap-0 overflow-hidden"
       >
         {/* Editor Pane with smooth slide-collapse into Canvas Mode */}
         <div
+          data-print-hide="true"
           style={{
             ['--desktop-split' as string]: canvasMode ? '0%' : `${splitPercent}%`,
           }}
@@ -1758,7 +2284,12 @@ export default function App() {
             onMermaidImported={(dir) => {
               if (dir && dir !== project.direction) {
                 triggerLayoutAnimation();
-                commitProject((prev) => ({ ...prev, direction: dir }));
+                commitProject((prev) => ({
+                  ...prev,
+                  direction: dir,
+                  manualPositions: {},
+                  manualOffsets: {},
+                }));
               }
               setFitTrigger((n) => n + 1);
               notify(t.toastMermaidImported, 'success');
@@ -1803,7 +2334,11 @@ export default function App() {
             layout={layout}
             theme={activeTheme}
             mode={project.mode}
+            direction={project.direction}
+            routing={project.routing}
             canvasMode={canvasMode}
+            mobileToolsOpen={mobileToolsOpen}
+            onToggleMobileTools={() => setMobileToolsOpen((v) => !v)}
             activeTool={activeTool}
             onSelectTool={(nextTool) => {
               setActiveTool(nextTool);
@@ -1822,6 +2357,14 @@ export default function App() {
             onQuickAddText={handleQuickAddText}
             onAddImageFiles={handleAddImageFiles}
             onConnectNodes={handleConnectNodes}
+            freeLines={freeLines}
+            onAddFreeLine={handleAddFreeLine}
+            onUpdateFreeLineLive={handleUpdateFreeLineLive}
+            onUpdateEdgeWaypointsLive={handleUpdateEdgeWaypointsLive}
+            onCommitEdgeWaypoints={handleCommitEdgeWaypoints}
+            onCommitFreeLineWaypoints={handleCommitFreeLineWaypoints}
+            onConvertEdgeToFreeLine={handleConvertEdgeToFreeLine}
+            onReconnectEdge={handleReconnectEdge}
             onAlign={handleAlign}
             onDuplicate={handleDuplicateSelection}
             onDeleteSelection={handleDeleteSelection}
@@ -1844,6 +2387,7 @@ export default function App() {
               commitProject((prev) => ({ ...prev, snapToGrid: !prev.snapToGrid }))
             }
             manualOffsets={project.manualOffsets}
+            lockedPositionCount={Object.keys(project.manualPositions ?? {}).length}
             onBeginInteraction={handleBeginInteraction}
             onEndInteraction={handleEndInteraction}
             onUpdateManualOffsetsLive={handleUpdateManualOffsetsLive}
@@ -1899,15 +2443,20 @@ export default function App() {
                 activeTheme,
                 project.edgeStyles[selectedEdge.id]
               );
+              const ov = project.edgeStyles[selectedEdge.id];
               return (
                 <EdgeInspector
                   edge={selectedEdge}
                   mode={project.mode}
-                  styleOverride={project.edgeStyles[selectedEdge.id]}
+                  styleOverride={ov}
                   resolvedStroke={resolved.stroke}
                   resolvedPattern={resolved.pattern}
                   resolvedArrowMode={resolved.arrowMode}
+                  resolvedLineShape={ov?.routing ?? project.routing}
+                  waypointCount={ov?.waypoints?.length ?? 0}
                   onChangeLabel={handleChangeEdgeLabel}
+                  onChangeLineShape={handleChangeEdgeLineShape}
+                  onClearWaypoints={handleClearSelectedLineWaypoints}
                   onChangePattern={handleChangeEdgePattern}
                   onChangeArrowMode={handleChangeEdgeArrowMode}
                   onChangeStroke={handleChangeEdgeStroke}
@@ -1919,6 +2468,29 @@ export default function App() {
                 />
               );
             })()}
+
+            {selectedFreeLine && (
+              <EdgeInspector
+                freeLine={selectedFreeLine}
+                mode={project.mode}
+                resolvedStroke={selectedFreeLine.stroke ?? activeTheme.edgeStroke}
+                resolvedPattern={selectedFreeLine.pattern}
+                resolvedArrowMode={selectedFreeLine.arrowMode}
+                resolvedLineShape={selectedFreeLine.routing}
+                waypointCount={selectedFreeLine.waypoints?.length ?? 0}
+                onChangeLabel={handleChangeEdgeLabel}
+                onChangeLineShape={handleChangeEdgeLineShape}
+                onClearWaypoints={handleClearSelectedLineWaypoints}
+                onChangePattern={handleChangeEdgePattern}
+                onChangeArrowMode={handleChangeEdgeArrowMode}
+                onChangeStroke={handleChangeEdgeStroke}
+                onReverseEdge={handleReverseEdge}
+                onDeleteEdge={handleDeleteSelection}
+                onResetStyle={handleResetEdgeStyle}
+                onClose={() => setSelection(EMPTY_SELECTION)}
+                t={t}
+              />
+            )}
 
             {selectedGroup && (
               <GroupInspector
@@ -1964,10 +2536,9 @@ export default function App() {
         </div>
       </main>
 
-      {/* Mobile Floating Pill Bottom Navigation */}
+      {/* Simplified 2-Tab Mobile Floating Pill Bottom Navigation */}
       <MobileNavBar
         activeTab={mobileTab}
-        canvasMode={canvasMode}
         onChangeTab={handleMobileTabChange}
         errorCount={parseResult.errors.length}
         t={t}
@@ -1979,6 +2550,14 @@ export default function App() {
         onClose={() => setTemplatesOpen(false)}
         onSelectTemplate={applyTemplate}
         onClearCanvas={handleClearCanvas}
+        t={t}
+      />
+
+      {/* Confirm New Project Modal */}
+      <ConfirmNewModal
+        isOpen={confirmNewOpen}
+        onCancel={() => setConfirmNewOpen(false)}
+        onConfirm={handleConfirmNewProject}
         t={t}
       />
 

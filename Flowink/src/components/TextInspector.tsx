@@ -85,21 +85,27 @@ export const TextInspector: React.FC<TextInspectorProps> = ({
       data-ui-overlay="true"
       onWheel={(e) => e.stopPropagation()}
       aria-label={t.textStyleTitle}
-      className="neo-popover animate-pop-in fixed md:absolute left-2 right-2 bottom-[84px] md:left-auto md:right-3 md:top-3 md:bottom-auto md:w-76 z-40 rounded-2xl bg-white dark:bg-[#1C1C20] overflow-hidden max-h-[60dvh] md:max-h-[calc(100dvh-140px)] flex flex-col"
+      className="neo-popover animate-pop-in fixed md:absolute left-1.5 right-1.5 bottom-[72px] md:left-auto md:right-3 md:top-3 md:bottom-auto md:w-76 z-40 rounded-2xl bg-white dark:bg-[#1C1C20] overflow-hidden max-h-[46dvh] md:max-h-[calc(100dvh-140px)] flex flex-col"
     >
       {/* Header */}
-      <div className="px-3.5 py-2.5 bg-[#FFD17A] border-b-2 border-[#111111] dark:border-[#F4F1EA] flex items-center justify-between gap-2 shrink-0">
-        <h3 className="font-display text-xs font-extrabold text-[#111111] truncate">
-          {t.textStyleTitle}
-        </h3>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close text inspector"
-          className="w-8 h-8 rounded-[8px] bg-[#FFFDF7] border-2 border-[#111111] text-[#111111] flex items-center justify-center cursor-pointer shrink-0"
-        >
-          <X className="w-4 h-4" aria-hidden="true" />
-        </button>
+      <div className="bg-[#FFD17A] border-b-2 border-[#111111] dark:border-[#F4F1EA] shrink-0">
+        <div
+          className="md:hidden w-10 h-1 rounded-full bg-[#111111]/35 mx-auto mt-1.5"
+          aria-hidden="true"
+        />
+        <div className="px-3.5 py-2 md:py-2.5 flex items-center justify-between gap-2">
+          <h3 className="font-display text-xs font-extrabold text-[#111111] truncate">
+            {t.textStyleTitle}
+          </h3>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close text inspector"
+            className="w-8 h-8 rounded-[8px] bg-[#FFFDF7] border-2 border-[#111111] text-[#111111] flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
       </div>
 
       {/* Scrollable Body */}

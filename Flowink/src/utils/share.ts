@@ -18,6 +18,7 @@ export function encodeProjectToHash(project: FlowInkProject): {
 } {
   const payload = JSON.stringify({
     v: 1,
+    nm: project.name,
     m: project.mode,
     c: project.code,
     d: project.direction,
@@ -27,6 +28,7 @@ export function encodeProjectToHash(project: FlowInkProject): {
     tr: project.transparentCanvas,
     sn: project.snapToGrid,
     cp: project.themeId === 'custom' ? project.customPalette : undefined,
+    mp: project.manualPositions && Object.keys(project.manualPositions).length > 0 ? project.manualPositions : undefined,
     mo: project.manualOffsets,
     ns: project.nodeSizes,
     st: project.nodeStyles,
@@ -34,6 +36,7 @@ export function encodeProjectToHash(project: FlowInkProject): {
     gr: project.groups,
     tx: project.texts,
     im: project.images,
+    fl: project.freeLines && project.freeLines.length > 0 ? project.freeLines : undefined,
   });
 
   const compressed = LZString.compressToEncodedURIComponent(payload);
@@ -72,6 +75,10 @@ export function decodeProjectFromHash(
     const project: FlowInkProject = {
       ...defaults,
       version: 1,
+      name:
+        typeof data.nm === 'string' && data.nm.trim()
+          ? data.nm.trim()
+          : defaults.name,
       mode: data.m === 'mindmap' ? 'mindmap' : 'flowchart',
       code: data.c,
       direction: data.d === 'LR' ? 'LR' : 'TB',
@@ -85,6 +92,8 @@ export function decodeProjectFromHash(
         data.cp && typeof data.cp === 'object'
           ? { ...DEFAULT_CUSTOM_PALETTE, ...data.cp }
           : defaults.customPalette,
+      manualPositions:
+        data.mp && typeof data.mp === 'object' ? data.mp : {},
       manualOffsets:
         data.mo && typeof data.mo === 'object' ? data.mo : {},
       nodeSizes:
@@ -96,6 +105,7 @@ export function decodeProjectFromHash(
       groups: Array.isArray(data.gr) ? data.gr : [],
       texts: Array.isArray(data.tx) ? data.tx : [],
       images: Array.isArray(data.im) ? data.im : [],
+      freeLines: Array.isArray(data.fl) ? data.fl : [],
     };
 
     return { project, corrupted: false };

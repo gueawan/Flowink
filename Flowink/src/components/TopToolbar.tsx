@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   Download,
+  FileText,
   Globe,
   Home,
   Info,
@@ -30,11 +31,24 @@ import {
   EdgeRouting,
   LanguageCode,
   LayoutDirection,
+  RecentProjectEntry,
 } from '../types/diagram';
 import { DEFAULT_CUSTOM_PALETTE, THEME_LIST } from '../data/templates';
 import { LANGUAGES, TranslationStrings } from '../i18n/translations';
+import { FileMenu } from './FileMenu';
 
 interface TopToolbarProps {
+  projectName: string;
+  onRenameProject: (nextName: string) => void;
+  recentProjects: RecentProjectEntry[];
+  onNewProject: () => void;
+  onImportFile: (file: File) => void;
+  onLoadRecent: (entry: RecentProjectEntry) => void;
+  onDeleteRecent: (id: string) => void;
+  onSaveProject: () => void;
+  onSaveAsProject: () => void;
+  onMakeCopy: () => void;
+  onPrint: () => void;
   mode: DiagramMode;
   onModeChange: (mode: DiagramMode) => void;
   canvasMode: boolean;
@@ -75,6 +89,17 @@ interface TopToolbarProps {
 }
 
 export const TopToolbar: React.FC<TopToolbarProps> = ({
+  projectName,
+  onRenameProject,
+  recentProjects,
+  onNewProject,
+  onImportFile,
+  onLoadRecent,
+  onDeleteRecent,
+  onSaveProject,
+  onSaveAsProject,
+  onMakeCopy,
+  onPrint,
   mode,
   onModeChange,
   canvasMode,
@@ -113,7 +138,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   onToggleEditorCollapsed,
   t,
 }) => {
-  const [openMenu, setOpenMenu] = useState<'diagram' | 'settings' | 'mobile' | null>(null);
+  const [openMenu, setOpenMenu] = useState<'file' | 'diagram' | 'settings' | 'mobile' | null>(null);
   const [diagramTab, setDiagramTab] = useState<'presets' | 'custom'>(
     themeId === 'custom' ? 'custom' : 'presets'
   );
@@ -162,11 +187,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
   return (
     <header
       ref={barRef}
-      className={`relative shrink-0 px-3 sm:px-4 pt-3 pb-2 bg-[#FFFDF7] dark:bg-[#141416] ${
+      className={`relative shrink-0 px-1.5 sm:px-4 pt-2 sm:pt-3 pb-1.5 sm:pb-2 bg-[#FFFDF7] dark:bg-[#141416] ${
         openMenu ? 'z-50' : 'z-30'
       }`}
     >
-      {/* Subtle Dim + Blur Backdrop behind open Diagram / Settings / Mobile popovers */}
+      {/* Subtle Dim + Blur Backdrop behind open File / Diagram / Settings / Mobile popovers */}
       {openMenu && (
         <div
           data-ui-overlay="true"
@@ -177,20 +202,20 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
         />
       )}
 
-      <div className="relative z-50 neo-panel bg-white dark:bg-[#1C1C20] rounded-2xl px-2.5 sm:px-3.5 h-14 flex items-center justify-between gap-2">
-        {/* LEFT GROUP: Home Icon + Static Logo + Mode Pill + Undo/Redo */}
-        <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
+      <div className="relative z-50 neo-panel bg-white dark:bg-[#1C1C20] rounded-2xl px-2 sm:px-3.5 h-13 sm:h-14 flex flex-nowrap items-center justify-between gap-1.5 sm:gap-2">
+        {/* LEFT ZONE: Home Icon + Static FlowInk Logo + File/Berkas Dropdown + Undo/Redo */}
+        <div className="flex flex-nowrap items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
           <button
             type="button"
             onClick={onGoHome}
             aria-label={t.homeCover}
             title={t.homeCover}
-            className="neo-btn h-11 w-11 md:h-9 md:w-9 rounded-[10px] bg-[#FFFDF7] dark:bg-[#26262C] text-[#111111] dark:text-[#F4F1EA] flex items-center justify-center shrink-0"
+            className="neo-btn h-10 w-10 md:h-9 md:w-9 rounded-[10px] bg-[#FFFDF7] dark:bg-[#26262C] text-[#111111] dark:text-[#F4F1EA] flex items-center justify-center shrink-0"
           >
             <Home className="w-4 h-4" aria-hidden="true" />
           </button>
 
-          <div className="flex items-center gap-2 shrink-0 select-none pr-0.5">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 select-none">
             <span
               className="w-8 h-8 rounded-[10px] bg-[#C6F662] border-2 border-[#111111] flex items-center justify-center shrink-0"
               aria-hidden="true"
@@ -206,16 +231,102 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 />
               </svg>
             </span>
-            <span className="font-display text-lg sm:text-xl font-extrabold tracking-tight text-[#111111] dark:text-[#F4F1EA] whitespace-nowrap">
+            <span className="hidden sm:inline font-display text-base sm:text-xl font-extrabold tracking-tight text-[#111111] dark:text-[#F4F1EA] whitespace-nowrap">
               FlowInk
             </span>
           </div>
 
-          {/* Segmented Mode Switch (Desktop + Tablet) */}
+          {/* File / Berkas Dropdown Trigger (Visible on Desktop, Tablet & Mobile) */}
+          <div className="relative shrink-0">
+            <button
+              type="button"
+              onClick={() => setOpenMenu(openMenu === 'file' ? null : 'file')}
+              aria-expanded={openMenu === 'file'}
+              aria-haspopup="menu"
+              data-testid="file-menu-button"
+              title={`${t.fileMenu} — ${projectName || t.untitledFlow}`}
+              className={`neo-btn h-10 md:h-9 px-2.5 rounded-[10px] text-xs font-extrabold flex items-center gap-1 whitespace-nowrap shrink-0 ${
+                openMenu === 'file'
+                  ? 'bg-[#C6F662] text-[#111111]'
+                  : 'bg-[#FFFDF7] dark:bg-[#26262C] text-[#111111] dark:text-[#F4F1EA]'
+              }`}
+            >
+              <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>{t.fileMenu}</span>
+              <ChevronDown className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            </button>
+
+            {openMenu === 'file' && (
+              <FileMenu
+                projectName={projectName}
+                onRenameProject={onRenameProject}
+                recentProjects={recentProjects}
+                onOpenTemplates={onOpenTemplates}
+                onNewProject={onNewProject}
+                onImportFile={onImportFile}
+                onLoadRecent={onLoadRecent}
+                onDeleteRecent={onDeleteRecent}
+                onSaveProject={onSaveProject}
+                onSaveAsProject={onSaveAsProject}
+                onMakeCopy={onMakeCopy}
+                onShareLink={onShareLink}
+                onOpenExport={onOpenExport}
+                onPrint={onPrint}
+                onClose={() => setOpenMenu(null)}
+                t={t}
+              />
+            )}
+          </div>
+
+          {/* Undo & Redo (Desktop + Tablet) */}
+          <div className="hidden md:flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onUndo}
+              disabled={!canUndo}
+              aria-label={t.undo}
+              title={`${t.undo} (Ctrl+Z)`}
+              className="neo-btn h-9 w-9 rounded-[10px] bg-white dark:bg-[#26262C] text-[#111111] dark:text-[#F4F1EA] flex items-center justify-center shrink-0"
+            >
+              <Undo2 className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              onClick={onRedo}
+              disabled={!canRedo}
+              aria-label={t.redo}
+              title={`${t.redo} (Ctrl+Y)`}
+              className="neo-btn h-9 w-9 rounded-[10px] bg-white dark:bg-[#26262C] text-[#111111] dark:text-[#F4F1EA] flex items-center justify-center shrink-0"
+            >
+              <Redo2 className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {/* CENTER ZONE (Desktop + Tablet): Flowchart | Mind Map Pill + Canvas/Split Mode Toggle + Diagram Style Dropdown */}
+        <div className="hidden md:flex flex-nowrap items-center gap-1.5 lg:gap-2 shrink-0">
+          {/* Tablet Collapse Editor Button (when in Split Mode) */}
+          {!canvasMode && (
+            <button
+              type="button"
+              onClick={onToggleEditorCollapsed}
+              aria-label={editorCollapsed ? t.showEditor : t.collapseEditor}
+              title={editorCollapsed ? t.showEditor : t.collapseEditor}
+              className="flex lg:hidden neo-btn h-9 w-9 rounded-[10px] bg-[#FFD17A] text-[#111111] items-center justify-center shrink-0"
+            >
+              {editorCollapsed ? (
+                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
+              ) : (
+                <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
+              )}
+            </button>
+          )}
+
+          {/* Segmented Mode Switch */}
           <div
             role="tablist"
             aria-label={t.modeLabel}
-            className="hidden md:flex items-center p-0.5 rounded-full bg-[#FFFDF7] dark:bg-[#141416] border-2 border-[#111111] dark:border-[#F4F1EA] shrink-0"
+            className="flex items-center p-0.5 rounded-full bg-[#FFFDF7] dark:bg-[#141416] border-2 border-[#111111] dark:border-[#F4F1EA] shrink-0"
           >
             <button
               type="button"
@@ -245,50 +356,6 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             </button>
           </div>
 
-          {/* Undo & Redo (Desktop + Tablet) */}
-          <div className="hidden md:flex items-center gap-1 shrink-0">
-            <button
-              type="button"
-              onClick={onUndo}
-              disabled={!canUndo}
-              aria-label={t.undo}
-              title={`${t.undo} (Ctrl+Z)`}
-              className="neo-btn h-9 w-9 rounded-[10px] bg-white dark:bg-[#26262C] text-[#111111] dark:text-[#F4F1EA] flex items-center justify-center shrink-0"
-            >
-              <Undo2 className="w-4 h-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onRedo}
-              disabled={!canRedo}
-              aria-label={t.redo}
-              title={`${t.redo} (Ctrl+Y)`}
-              className="neo-btn h-9 w-9 rounded-[10px] bg-white dark:bg-[#26262C] text-[#111111] dark:text-[#F4F1EA] flex items-center justify-center shrink-0"
-            >
-              <Redo2 className="w-4 h-4" aria-hidden="true" />
-            </button>
-          </div>
-        </div>
-
-        {/* CENTER GROUP (Desktop + Tablet): Canvas Mode + Single Diagram Popover + Templates */}
-        <div className="hidden md:flex items-center gap-1.5 sm:gap-2 shrink-0">
-          {/* Tablet Collapse Editor Button (when in Split Mode) */}
-          {!canvasMode && (
-            <button
-              type="button"
-              onClick={onToggleEditorCollapsed}
-              aria-label={editorCollapsed ? t.showEditor : t.collapseEditor}
-              title={editorCollapsed ? t.showEditor : t.collapseEditor}
-              className="flex lg:hidden neo-btn h-9 w-9 rounded-[10px] bg-[#FFD17A] text-[#111111] items-center justify-center shrink-0"
-            >
-              {editorCollapsed ? (
-                <PanelLeftOpen className="w-4 h-4" aria-hidden="true" />
-              ) : (
-                <PanelLeftClose className="w-4 h-4" aria-hidden="true" />
-              )}
-            </button>
-          )}
-
           {/* Canvas Mode / Split Mode Toggle */}
           <button
             type="button"
@@ -307,7 +374,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             </span>
           </button>
 
-          {/* Consolidated Diagram Popover (Direction + Routing + 12 Themes + Custom Palette) */}
+          {/* Consolidated Diagram Style Dropdown (Direction + Routing + 12 Themes + Custom Palette) */}
           <div className="relative">
             <button
               type="button"
@@ -608,25 +675,11 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               </div>
             )}
           </div>
-
-          {/* Templates Modal Button */}
-          <button
-            type="button"
-            onClick={() => {
-              setOpenMenu(null);
-              onOpenTemplates();
-            }}
-            title={t.templates}
-            className="neo-btn h-9 px-2.5 xl:px-3 rounded-[10px] bg-white dark:bg-[#26262C] text-[#111111] dark:text-[#F4F1EA] text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0"
-          >
-            <LayoutTemplate className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden lg:inline">{t.templates}</span>
-          </button>
         </div>
 
-        {/* RIGHT GROUP: Share Link + Export CTA + Info (i) + Settings Gear */}
-        <div className="flex items-center gap-1.5 shrink-0">
-          {/* Share Link (Desktop + Tablet) */}
+        {/* RIGHT ZONE: Short Share + Export CTA + Info (i) + Settings Gear */}
+        <div className="flex flex-nowrap items-center gap-1.5 shrink-0">
+          {/* Short Share Button (Desktop + Tablet) */}
           <button
             type="button"
             onClick={onShareLink}
@@ -635,14 +688,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             className="hidden md:flex neo-btn h-9 px-2.5 rounded-[10px] bg-[#A5E3FF] text-[#111111] text-xs font-extrabold items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Share2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden xl:inline">{t.shareLink}</span>
+            <span className="hidden lg:inline">{t.shareShort}</span>
           </button>
 
           {/* Primary Export CTA */}
           <button
             type="button"
             onClick={onOpenExport}
-            className="neo-btn h-11 md:h-9 px-3 rounded-[10px] bg-[#111111] dark:bg-[#C6F662] text-white dark:text-[#111111] text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0"
+            className="neo-btn h-10 md:h-9 px-2.5 sm:px-3 rounded-[10px] bg-[#111111] dark:bg-[#C6F662] text-white dark:text-[#111111] text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
             <span>{t.export}</span>
@@ -697,7 +750,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 </div>
 
                 <div className="p-3.5 space-y-3.5 overflow-y-auto overscroll-contain flex-1">
-                  {/* Light / Dark Mode (preserves smooth circular View Transitions ripple) */}
+                  {/* Light / Dark Mode */}
                   <div>
                     <p className="text-[11px] font-extrabold uppercase tracking-wider text-[#52525B] dark:text-[#B8B5AD] mb-1.5">
                       {t.diagramTheme}
@@ -734,7 +787,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                     />
                   </label>
 
-                  {/* Playful Neo-Brutalist Custom Cursor Toggle (Desktop) */}
+                  {/* Playful Neo-Brutalist Custom Cursor Toggle */}
                   <label className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-[10px] border-2 border-[#111111] dark:border-[#F4F1EA] bg-[#FFFDF7] dark:bg-[#141416] cursor-pointer">
                     <span className="text-xs font-bold text-[#111111] dark:text-[#F4F1EA]">
                       {t.customCursor}
@@ -785,18 +838,18 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             )}
           </div>
 
-          {/* Mobile Settings Gear (< 768px, >= 44x44 tap target) */}
+          {/* Mobile Settings Gear (< 768px) */}
           <button
             type="button"
             onClick={() => setOpenMenu(openMenu === 'mobile' ? null : 'mobile')}
             aria-label={t.settingsTitle}
             aria-expanded={openMenu === 'mobile'}
-            className="flex md:hidden neo-btn h-11 w-11 rounded-[10px] bg-[#FFD17A] text-[#111111] items-center justify-center shrink-0"
+            className="flex md:hidden neo-btn h-10 w-10 rounded-[10px] bg-[#FFD17A] text-[#111111] items-center justify-center shrink-0"
           >
             {openMenu === 'mobile' ? (
-              <X className="w-5 h-5" aria-hidden="true" />
+              <X className="w-4 h-4" aria-hidden="true" />
             ) : (
-              <Settings className="w-5 h-5" aria-hidden="true" />
+              <Settings className="w-4 h-4" aria-hidden="true" />
             )}
           </button>
         </div>
@@ -819,7 +872,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 onClick={onUndo}
                 disabled={!canUndo}
                 aria-label={t.undo}
-                className="neo-btn-flat h-11 w-11 rounded-[10px] bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA] flex items-center justify-center disabled:opacity-40"
+                className="neo-btn-flat h-10 w-10 rounded-[10px] bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA] flex items-center justify-center disabled:opacity-40"
               >
                 <Undo2 className="w-4 h-4" aria-hidden="true" />
               </button>
@@ -828,14 +881,14 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 onClick={onRedo}
                 disabled={!canRedo}
                 aria-label={t.redo}
-                className="neo-btn-flat h-11 w-11 rounded-[10px] bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA] flex items-center justify-center disabled:opacity-40"
+                className="neo-btn-flat h-10 w-10 rounded-[10px] bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA] flex items-center justify-center disabled:opacity-40"
               >
                 <Redo2 className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
                 onClick={onToggleDark}
-                className="neo-btn-flat h-11 px-3 rounded-[10px] bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA] text-xs font-bold flex items-center gap-1.5"
+                className="neo-btn-flat h-10 px-3 rounded-[10px] bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA] text-xs font-bold flex items-center gap-1.5"
               >
                 {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
                 <span>{isDark ? t.lightUi : t.darkUi}</span>
@@ -851,7 +904,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 setOpenMenu(null);
                 onOpenTemplates();
               }}
-              className="neo-btn h-11 px-2 rounded-[10px] bg-[#FFD17A] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1"
+              className="neo-btn h-10 px-2 rounded-[10px] bg-[#FFD17A] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1"
             >
               <LayoutTemplate className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span className="truncate">{t.templates}</span>
@@ -862,10 +915,10 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 onShareLink();
                 setOpenMenu(null);
               }}
-              className="neo-btn h-11 px-2 rounded-[10px] bg-[#A5E3FF] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1"
+              className="neo-btn h-10 px-2 rounded-[10px] bg-[#A5E3FF] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1"
             >
               <Share2 className="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">{t.shareLink}</span>
+              <span className="truncate">{t.shareShort}</span>
             </button>
             <button
               type="button"
@@ -873,7 +926,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 setOpenMenu(null);
                 onOpenInfo();
               }}
-              className="neo-btn h-11 px-2 rounded-[10px] bg-[#B6A1FF] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1"
+              className="neo-btn h-10 px-2 rounded-[10px] bg-[#B6A1FF] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1"
             >
               <Info className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span className="truncate">{t.aboutFlowInk}</span>
@@ -889,7 +942,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <button
                 type="button"
                 onClick={() => onModeChange('flowchart')}
-                className={`h-11 rounded-[10px] text-xs font-bold border-2 border-[#111111] dark:border-[#F4F1EA] cursor-pointer ${
+                className={`h-10 rounded-[10px] text-xs font-bold border-2 border-[#111111] dark:border-[#F4F1EA] cursor-pointer ${
                   mode === 'flowchart'
                     ? 'bg-[#C6F662] text-[#111111]'
                     : 'bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA]'
@@ -900,7 +953,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
               <button
                 type="button"
                 onClick={() => onModeChange('mindmap')}
-                className={`h-11 rounded-[10px] text-xs font-bold border-2 border-[#111111] dark:border-[#F4F1EA] cursor-pointer ${
+                className={`h-10 rounded-[10px] text-xs font-bold border-2 border-[#111111] dark:border-[#F4F1EA] cursor-pointer ${
                   mode === 'mindmap'
                     ? 'bg-[#B6A1FF] text-[#111111]'
                     : 'bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA]'
@@ -921,7 +974,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 <button
                   type="button"
                   onClick={() => onDirectionChange('TB')}
-                  className={`h-11 rounded-[10px] text-xs font-bold border-2 border-[#111111] dark:border-[#F4F1EA] cursor-pointer ${
+                  className={`h-10 rounded-[10px] text-xs font-bold border-2 border-[#111111] dark:border-[#F4F1EA] cursor-pointer ${
                     direction === 'TB'
                       ? 'bg-[#C6F662] text-[#111111]'
                       : 'bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA]'
@@ -932,7 +985,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 <button
                   type="button"
                   onClick={() => onDirectionChange('LR')}
-                  className={`h-11 rounded-[10px] text-xs font-bold border-2 border-[#111111] dark:border-[#F4F1EA] cursor-pointer ${
+                  className={`h-10 rounded-[10px] text-xs font-bold border-2 border-[#111111] dark:border-[#F4F1EA] cursor-pointer ${
                     direction === 'LR'
                       ? 'bg-[#C6F662] text-[#111111]'
                       : 'bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA]'
@@ -953,7 +1006,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 id="mobile-routing-select"
                 value={routing}
                 onChange={(e) => onRoutingChange(e.target.value as EdgeRouting)}
-                className="w-full h-11 px-2.5 rounded-[10px] text-xs font-bold bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA] border-2 border-[#111111] dark:border-[#F4F1EA]"
+                className="w-full h-10 px-2.5 rounded-[10px] text-xs font-bold bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA] border-2 border-[#111111] dark:border-[#F4F1EA]"
               >
                 {routingOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -979,7 +1032,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                 onThemeChange(e.target.value as DiagramThemeId);
                 onCustomBgChange(null);
               }}
-              className="w-full h-11 px-3 rounded-[10px] text-xs font-bold bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA] border-2 border-[#111111] dark:border-[#F4F1EA]"
+              className="w-full h-10 px-3 rounded-[10px] text-xs font-bold bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA] border-2 border-[#111111] dark:border-[#F4F1EA]"
             >
               {THEME_LIST.map((item) => (
                 <option key={item.id} value={item.id}>
@@ -1015,7 +1068,7 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
                   key={langItem.code}
                   type="button"
                   onClick={() => onLanguageChange(langItem.code)}
-                  className={`h-11 rounded-[10px] text-xs font-bold border-2 border-[#111111] dark:border-[#F4F1EA] cursor-pointer ${
+                  className={`h-10 rounded-[10px] text-xs font-bold border-2 border-[#111111] dark:border-[#F4F1EA] cursor-pointer ${
                     language === langItem.code
                       ? 'bg-[#C6F662] text-[#111111]'
                       : 'bg-[#FFFDF7] dark:bg-[#141416] text-[#111111] dark:text-[#F4F1EA]'

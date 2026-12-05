@@ -19,11 +19,20 @@ import {
   looksLikeJsonPaste,
   SAMPLE_FLOWINK_JSON,
 } from './jsonImport';
-import { computeDiagramLayout, measureFloatingText } from './layout';
+import {
+  computeDiagramLayout,
+  computeFreeLineRoute,
+  measureFloatingText,
+  snapshotLockedPositions,
+} from './layout';
 import { parseDiagram } from './parser';
 import { buildStandaloneSvg } from '../utils/svgBuilder';
+import {
+  parseImportedProjectJson,
+  sanitizeProjectFilename,
+} from '../utils/exporter';
 import { DIAGRAM_THEMES } from '../data/templates';
-import { FloatingText } from '../types/diagram';
+import { FloatingText, FreeLine } from '../types/diagram';
 import { getTranslations, LANGUAGES } from '../i18n/translations';
 
 test('HistoryStack enforces 50-snapshot cap, supports undo/redo, and clears future on branch', () => {
@@ -403,4 +412,227 @@ test('V5 In-shape Cover/Thumbnail images and Free-Floating CanvasImage render in
   assert.equal(decoded.project?.images.length, 1);
   assert.equal(decoded.project?.images[0].id, 'img-1');
 });
+
+test('V7 Layout Freeze keeps every remaining node at exact (x, y) coordinates after deleting a node', () => {
+  const initialCode = [
+    '([Start]) -> [Step A]',
+    '[Step A] -> [Step B]',
+    '[Step B] -> ([Finish])',
+  ].join('\n');
+  const parsedBefore = parseDiagram(initialCode, 'flowchart');
+  const layoutBefore = computeDiagramLayout({
+    nodes: parsedBefore.nodes,
+    edges: parsedBefore.edges,
+    mode: 'flowchart',
+    direction: 'TB',
+    routing: 'orthogonal',
+    manualOffsets: {},
+  });
+
+  // Snapshot all remaining nodes excluding "start" before deleting "Start"
+  const locked = snapshotLockedPositions(layoutBefore.nodes, new Set(['start']));
+  assert.equal(locked['start'], undefined);
+  assert.ok(locked['step-a']);
+  assert.ok(locked['step-b']);
+  assert.ok(locked['finish']);
+
+  const afterDeleteCode = '[Step A] -> [Step B]\n[Step B] -> ([Finish])';
+  const parsedAfter = parseDiagram(afterDeleteCode, 'flowchart');
+
+  // Without manualPositions, auto-layout shifts Step A up to layer 0
+  const unlockedAfter = computeDiagramLayout({
+    nodes: parsedAfter.nodes,
+    edges: parsedAfter.edges,
+    mode: 'flowchart',
+    direction: 'TB',
+    routing: 'orthogonal',
+    manualOffsets: {},
+  });
+  const beforeStepA = layoutBefore.nodes.find((n) => n.id === 'step-a')!;
+  const unlockedStepA = unlockedAfter.nodes.find((n) => n.id === 'step-a')!;
+  assert.notEqual(
+    unlockedStepA.y,
+    beforeStepA.y,
+    'Auto-layout alone should shift Step A upward when Start is removed'
+  );
+
+  // With manualPositions locked, every remaining node stays at 0px shift
+  const frozenAfter = computeDiagramLayout({
+    nodes: parsedAfter.nodes,
+    edges: parsedAfter.edges,
+    mode: 'flowchart',
+    direction: 'TB',
+    routing: 'orthogonal',
+    manualPositions: locked,
+    manualOffsets: {},
+  });
+
+  for (const id of ['step-a', 'step-b', 'finish']) {
+    const prevNode = layoutBefore.nodes.find((n) => n.id === id)!;
+    const nextNode = frozenAfter.nodes.find((n) => n.id === id)!;
+    assert.equal(
+      nextNode.x,
+      Math.round(prevNode.x),
+      `Node ${id} X should not shift on delete`
+    );
+    assert.equal(
+      nextNode.y,
+      Math.round(prevNode.y),
+      `Node ${id} Y should not shift on delete`
+    );
+  }
+});
+
+test('V7 Per-edge line shapes, custom waypoints, FreeLines, SVG export, and Share Link round-trip', () => {
+  const parsed = parseDiagram('([Start]) -> [End]', 'flowchart');
+  const edgeId = parsed.edges[0].id;
+
+  const straightLayout = computeDiagramLayout({
+    nodes: parsed.nodes,
+    edges: parsed.edges,
+    mode: 'flowchart',
+    direction: 'TB',
+    routing: 'orthogonal',
+    manualOffsets: {},
+    edgeStyles: {
+      [edgeId]: { routing: 'straight', waypoints: [{ x: 120, y: 80 }] },
+    },
+  });
+  assert.ok(straightLayout.edges[0].pathD.includes('L 120.0 80.0'));
+
+  const curvedLayout = computeDiagramLayout({
+    nodes: parsed.nodes,
+    edges: parsed.edges,
+    mode: 'flowchart',
+    direction: 'TB',
+    routing: 'orthogonal',
+    manualOffsets: {},
+    edgeStyles: {
+      [edgeId]: { routing: 'curved', waypoints: [{ x: 120, y: 80 }] },
+    },
+  });
+  assert.ok(curvedLayout.edges[0].pathD.includes(' C '));
+
+  const freeBendLayout = computeDiagramLayout({
+    nodes: parsed.nodes,
+    edges: parsed.edges,
+    mode: 'flowchart',
+    direction: 'TB',
+    routing: 'orthogonal',
+    manualOffsets: {},
+    edgeStyles: {
+      [edgeId]: { routing: 'free', waypoints: [{ x: 120, y: 80 }] },
+    },
+  });
+  assert.ok(freeBendLayout.edges[0].pathD.includes(' Q 120.0 80.0 '));
+
+  const standaloneLine: FreeLine = {
+    id: 'fl-standalone',
+    startPoint: { x: 240, y: 20 },
+    endPoint: { x: 420, y: 180 },
+    waypoints: [{ x: 350, y: 60 }],
+    label: 'Callout Arrow',
+    routing: 'curved',
+    pattern: 'dashed',
+    arrowMode: 'end',
+    stroke: '#FF7A59',
+  };
+  const attachedOpenLine: FreeLine = {
+    id: 'fl-open',
+    startNodeId: 'start',
+    startPoint: { x: 0, y: 0 },
+    endPoint: { x: 280, y: 140 },
+    waypoints: [],
+    routing: 'orthogonal',
+    pattern: 'solid',
+    arrowMode: 'end',
+  };
+
+  const nodeById = new Map(straightLayout.nodes.map((n) => [n.id, n]));
+  const standaloneRoute = computeFreeLineRoute(standaloneLine, nodeById, 'TB');
+  assert.equal(standaloneRoute.start.x, 240);
+  assert.equal(standaloneRoute.end.x, 420);
+  assert.ok(standaloneRoute.pathD.includes(' C '));
+
+  const openRoute = computeFreeLineRoute(attachedOpenLine, nodeById, 'TB');
+  assert.equal(openRoute.end.x, 280);
+  assert.equal(openRoute.end.y, 140);
+  assert.ok(openRoute.points.length >= 2);
+
+  const layoutWithFreeLines = computeDiagramLayout({
+    nodes: parsed.nodes,
+    edges: parsed.edges,
+    mode: 'flowchart',
+    direction: 'TB',
+    routing: 'orthogonal',
+    manualOffsets: {},
+    freeLines: [standaloneLine, attachedOpenLine],
+  });
+  assert.ok(layoutWithFreeLines.bounds.maxX >= 420);
+
+  const { svg } = buildStandaloneSvg({
+    layout: layoutWithFreeLines,
+    theme: DIAGRAM_THEMES['neo-pop'],
+    mode: 'flowchart',
+    direction: 'TB',
+    nodeStyles: {},
+    edgeStyles: {},
+    freeLines: [standaloneLine, attachedOpenLine],
+    backgroundColor: '#FFFDF7',
+  });
+  assert.ok(svg.includes('Callout Arrow'));
+  assert.ok(svg.includes('#FF7A59'));
+
+  const project = {
+    ...getDefaultProject(),
+    name: 'Q3 Launch Flow',
+    manualPositions: { start: { x: 10, y: 20 } },
+    freeLines: [standaloneLine],
+  };
+  const { hash } = encodeProjectToHash(project);
+  const decoded = decodeProjectFromHash(hash);
+  assert.equal(decoded.corrupted, false);
+  assert.equal(decoded.project?.name, 'Q3 Launch Flow');
+  assert.deepEqual(decoded.project?.manualPositions, { start: { x: 10, y: 20 } });
+  assert.equal((decoded.project?.freeLines ?? []).length, 1);
+  assert.equal(decoded.project?.freeLines?.[0].id, 'fl-standalone');
+});
+
+test('V7 Filename sanitization, project JSON import, and V7 translations', () => {
+  assert.equal(sanitizeProjectFilename('Q3 Roadmap / Final*'), 'Q3-Roadmap-Final');
+  assert.equal(sanitizeProjectFilename('   '), 'untitled-flow');
+  assert.equal(sanitizeProjectFilename('...My Flow...'), 'My-Flow');
+
+  const rawJson = JSON.stringify({
+    version: 1,
+    name: 'Payment Architecture',
+    mode: 'flowchart',
+    code: '([Start]) -> [Pay]',
+    direction: 'LR',
+    routing: 'curved',
+    themeId: 'neo-pop',
+    manualPositions: { start: { x: 50, y: 60 } },
+    freeLines: [
+      {
+        id: 'fl-1',
+        startPoint: { x: 10, y: 10 },
+        endPoint: { x: 90, y: 90 },
+        waypoints: [],
+        routing: 'straight',
+        pattern: 'solid',
+        arrowMode: 'end',
+      },
+    ],
+  });
+  const imported = parseImportedProjectJson(rawJson);
+  assert.equal(imported.name, 'Payment Architecture');
+  assert.deepEqual(imported.manualPositions, { start: { x: 50, y: 60 } });
+  assert.equal((imported.freeLines ?? []).length, 1);
+
+  assert.equal(getTranslations('en').fileMenu, 'File');
+  assert.equal(getTranslations('id').fileMenu, 'Berkas');
+  assert.equal(getTranslations('id').templateGalleryMenu, 'Galeri Templat...');
+  assert.equal(getTranslations('en').lineShapeFree, 'Free Bend');
+});
+
 

@@ -1,4 +1,6 @@
-# FlowInk
+﻿# FlowInk
+
+![Version](https://img.shields.io/badge/version-2.0.0-blue)
 
 [Bahasa Indonesia](#bahasa-indonesia) | [English](#english)
 
@@ -15,6 +17,13 @@ FlowInk adalah editor flowchart dan mind map berbasis browser yang berjalan sepe
 <img width="1279" height="547" alt="Screenshot 2026-11-29 004555" src="https://github.com/user-attachments/assets/286fc591-1c99-4762-849c-c87db616350d" />
 <img width="1279" height="545" alt="Screenshot 2026-11-29 004617" src="https://github.com/user-attachments/assets/fb263a2b-0ef5-40d7-8522-037697a738f7" />
 
+
+### Pembaruan v2.0.0
+
+* **Menu File Khusus & Konfirmasi Kanvas Baru:** Akses aksi berkas (baru, buka, simpan/ekspor) dalam satu menu File yang rapi, lengkap dengan dialog konfirmasi sebelum mengosongkan kanvas.
+* **Fitur Freeline & Freeze Elemen:** Gambar garis bebas (Freeline) langsung di kanvas serta kunci (Freeze) elemen agar tidak tergeser atau berubah secara tidak sengaja saat mengedit.
+* **Perombakan Navigasi Mobile:** Pengalaman layar sentuh lebih nyaman dengan navigasi mobile baru berbasis *bottom sheet*.
+* **Update Lokalisasi & Ekspor SVG:** Penyempurnaan terjemahan antarmuka multibahasa serta peningkatan hasil ekspor SVG.
 
 ### Fitur Utama
 
@@ -126,6 +135,13 @@ FlowInk is a browser-based flowchart and mind map editor that runs 100% on the c
 
 <!-- Remove this comment after adding screenshot.png to the repository root -->
 <!-- ![FlowInk Preview](./screenshot.png) -->
+
+### What's New in v2.0.0
+
+* **Dedicated File Menu & New Canvas Confirmation:** Consolidated file actions into a dedicated File menu with a confirmation modal before clearing the canvas.
+* **Freeline & Element Freeze:** Draw freehand lines (Freeline) directly on the canvas and freeze elements to prevent accidental moves or edits.
+* **Mobile Navigation Overhaul:** Redesigned mobile navigation with an interactive bottom sheet for smoother touch workflows.
+* **Localization & SVG Export Updates:** Updated multi-language UI strings and improved SVG export output.
 
 ### Key Features
 

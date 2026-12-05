@@ -8,6 +8,7 @@ import {
   Plus,
   RotateCcw,
   Type,
+  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -16,10 +17,13 @@ import {
   CanvasTool,
   DiagramMode,
   DiagramTheme,
+  EdgeRouting,
   EdgeStyleOverride,
   EMPTY_SELECTION,
   FloatingText,
+  FreeLine,
   GroupBox,
+  LayoutDirection,
   LayoutEdge,
   LayoutNode,
   LayoutResult,
@@ -27,9 +31,11 @@ import {
   NodeShape,
   NodeSizeOverride,
   NodeStyleOverride,
+  Point,
   SelectionState,
 } from '../types/diagram';
 import {
+  computeFreeLineRoute,
   getNodeIdsInsideGroup,
   GRID_SIZE,
   measureFloatingText,
@@ -53,7 +59,11 @@ interface DiagramCanvasProps {
   layout: LayoutResult;
   theme: DiagramTheme;
   mode: DiagramMode;
+  direction: LayoutDirection;
+  routing: EdgeRouting;
   canvasMode: boolean;
+  mobileToolsOpen: boolean;
+  onToggleMobileTools: () => void;
   activeTool: CanvasTool;
   onSelectTool: (tool: CanvasTool) => void;
   activeShape: NodeShape;
@@ -66,6 +76,14 @@ interface DiagramCanvasProps {
     worldPos?: { x: number; y: number }
   ) => void;
   onConnectNodes: (sourceId: string, targetId: string) => void;
+  freeLines: FreeLine[];
+  onAddFreeLine: (line: FreeLine) => void;
+  onUpdateFreeLineLive: (lineId: string, patch: Partial<FreeLine>) => void;
+  onUpdateEdgeWaypointsLive: (edgeId: string, waypoints: Point[]) => void;
+  onCommitEdgeWaypoints: (edgeId: string, waypoints: Point[]) => void;
+  onCommitFreeLineWaypoints: (lineId: string, waypoints: Point[]) => void;
+  onConvertEdgeToFreeLine: (edge: LayoutEdge, end: 'start' | 'end', worldPt: Point) => void;
+  onReconnectEdge: (edge: LayoutEdge, end: 'start' | 'end', targetNodeId: string) => void;
   onAlign: (action: AlignAction) => void;
   onDuplicate: () => void;
   onDeleteSelection: () => void;
@@ -86,6 +104,7 @@ interface DiagramCanvasProps {
   snapToGrid: boolean;
   onToggleSnapToGrid: () => void;
   manualOffsets: Record<string, ManualOffset>;
+  lockedPositionCount: number;
   onBeginInteraction: () => void;
   onEndInteraction: () => void;
   onUpdateManualOffsetsLive: (updates: Record<string, ManualOffset>) => void;
@@ -117,7 +136,11 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
   layout,
   theme,
   mode,
+  direction,
+  routing,
   canvasMode,
+  mobileToolsOpen,
+  onToggleMobileTools,
   activeTool,
   onSelectTool,
   activeShape,
@@ -127,6 +150,14 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
   onQuickAddText,
   onAddImageFiles,
   onConnectNodes,
+  freeLines,
+  onAddFreeLine,
+  onUpdateFreeLineLive,
+  onUpdateEdgeWaypointsLive,
+  onCommitEdgeWaypoints,
+  onCommitFreeLineWaypoints,
+  onConvertEdgeToFreeLine,
+  onReconnectEdge,
   onAlign,
   onDuplicate,
   onDeleteSelection,
@@ -143,6 +174,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
   snapToGrid,
   onToggleSnapToGrid,
   manualOffsets,
+  lockedPositionCount,
   onBeginInteraction,
   onEndInteraction,
   onUpdateManualOffsetsLive,
@@ -217,13 +249,17 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
     height: number;
   } | null>(null);
   const [connectingPreview, setConnectingPreview] = useState<{
-    sourceId: string;
+    sourceId: string | null;
     startX: number;
     startY: number;
     currX: number;
     currY: number;
     targetId: string | null;
   } | null>(null);
+  const [snapTargetNodeId, setSnapTargetNodeId] = useState<string | null>(null);
+
+  const isMobileViewport = containerSize.width > 0 && containerSize.width < 768;
+  const visualToolsActive = canvasMode || (isMobileViewport && mobileToolsOpen);
 
   const [isPanning, setIsPanning] = useState(false);
   const [isInteracting, setIsInteracting] = useState(false);
@@ -347,9 +383,36 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
     | {
         kind: 'connect';
         pointerId: number;
-        sourceId: string;
+        sourceId: string | null;
         startWorldX: number;
         startWorldY: number;
+      }
+    | {
+        kind: 'bend-waypoint';
+        pointerId: number;
+        targetKind: 'edge' | 'freeLine';
+        id: string;
+        index: number;
+        waypoints: Point[];
+        moved: boolean;
+      }
+    | {
+        kind: 'free-line-end';
+        pointerId: number;
+        lineId: string;
+        end: 'start' | 'end';
+        moved: boolean;
+      }
+    | {
+        kind: 'edge-end';
+        pointerId: number;
+        edge: LayoutEdge;
+        end: 'start' | 'end';
+        anchorX: number;
+        anchorY: number;
+        origEndX: number;
+        origEndY: number;
+        moved: boolean;
       }
     | {
         kind: 'group-move';
@@ -458,7 +521,8 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
       (layout.nodes.length === 0 &&
         groups.length === 0 &&
         texts.length === 0 &&
-        images.length === 0)
+        images.length === 0 &&
+        freeLines.length === 0)
     ) {
       setViewport({ x: 0, y: 0, zoom: 1 });
       return;
@@ -482,7 +546,15 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
       x: rect.width / 2 - centerX * nextZoom,
       y: rect.height / 2 - centerY * nextZoom,
     });
-  }, [layout.bounds, layout.nodes.length, groups.length, texts.length, images.length, canvasMode]);
+  }, [
+    layout.bounds,
+    layout.nodes.length,
+    groups.length,
+    texts.length,
+    images.length,
+    freeLines.length,
+    canvasMode,
+  ]);
 
   useEffect(() => {
     const id = requestAnimationFrame(() => fitToScreen());
@@ -642,19 +714,23 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
     const hitCanvasItem =
       targetEl.closest('[data-node-id]') ||
       targetEl.closest('[data-edge-id]') ||
+      targetEl.closest('[data-free-line-id]') ||
       targetEl.closest('[data-group-id]') ||
       targetEl.closest('[data-text-id]') ||
       targetEl.closest('[data-image-id]') ||
       targetEl.closest('[data-resize-handle]') ||
       targetEl.closest('[data-rotate-handle]') ||
-      targetEl.closest('[data-connect-port]');
+      targetEl.closest('[data-connect-port]') ||
+      targetEl.closest('[data-bend-handle]') ||
+      targetEl.closest('[data-add-bend-handle]') ||
+      targetEl.closest('[data-line-end-handle]');
 
     if (hitCanvasItem) return;
 
     const worldPt = clientToWorld(e.clientX, e.clientY);
 
-    // Canvas Mode: Add Shape, Add Group, or Add Text directly where user clicks
-    if (canvasMode && activeTool === 'add-shape') {
+    // Visual Tools: Add Shape, Add Group, Add Text, or Draw Standalone Line directly on empty canvas
+    if (visualToolsActive && activeTool === 'add-shape') {
       onQuickAddShape(activeShape, {
         x: snapToGrid ? snapToGridValue(worldPt.x, GRID_SIZE) : Math.round(worldPt.x),
         y: snapToGrid ? snapToGridValue(worldPt.y, GRID_SIZE) : Math.round(worldPt.y),
@@ -663,7 +739,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
       return;
     }
 
-    if (canvasMode && activeTool === 'add-group') {
+    if (visualToolsActive && activeTool === 'add-group') {
       onQuickAddGroup('Group', {
         x: snapToGrid ? snapToGridValue(worldPt.x, GRID_SIZE) : Math.round(worldPt.x),
         y: snapToGrid ? snapToGridValue(worldPt.y, GRID_SIZE) : Math.round(worldPt.y),
@@ -672,7 +748,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
       return;
     }
 
-    if (canvasMode && activeTool === 'add-text') {
+    if (visualToolsActive && activeTool === 'add-text') {
       e.preventDefault();
       const created = onQuickAddText({
         x: snapToGrid ? snapToGridValue(worldPt.x, GRID_SIZE) : Math.round(worldPt.x),
@@ -681,6 +757,28 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
       onSelectTool('select');
       editingOpenedAtRef.current = Date.now();
       setEditingText({ id: created.id, value: created.content });
+      return;
+    }
+
+    if (visualToolsActive && activeTool === 'connect') {
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const sx = snapToGrid ? snapToGridValue(worldPt.x, GRID_SIZE) : Math.round(worldPt.x);
+      const sy = snapToGrid ? snapToGridValue(worldPt.y, GRID_SIZE) : Math.round(worldPt.y);
+      dragStateRef.current = {
+        kind: 'connect',
+        pointerId: e.pointerId,
+        sourceId: null,
+        startWorldX: sx,
+        startWorldY: sy,
+      };
+      setConnectingPreview({
+        sourceId: null,
+        startX: sx,
+        startY: sy,
+        currX: sx,
+        currY: sy,
+        targetId: null,
+      });
       return;
     }
 
@@ -725,7 +823,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
     if (activePointersRef.current.size >= 2) return;
 
     // If Connect tool is active, start dragging a connector directly from this node
-    if (canvasMode && activeTool === 'connect') {
+    if (visualToolsActive && activeTool === 'connect') {
       containerRef.current?.setPointerCapture(e.pointerId);
       const worldPt = clientToWorld(e.clientX, e.clientY);
       dragStateRef.current = {
@@ -1128,11 +1226,67 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
 
     if (drag.kind === 'connect') {
       const worldPt = clientToWorld(e.clientX, e.clientY);
-      const hitNode = findNodeAtWorldPoint(worldPt.x, worldPt.y, drag.sourceId);
+      const hitNode = findNodeAtWorldPoint(worldPt.x, worldPt.y, drag.sourceId ?? undefined);
       setConnectingPreview({
         sourceId: drag.sourceId,
         startX: drag.startWorldX,
         startY: drag.startWorldY,
+        currX: hitNode ? hitNode.x : worldPt.x,
+        currY: hitNode ? hitNode.y : worldPt.y,
+        targetId: hitNode?.id ?? null,
+      });
+      return;
+    }
+
+    if (drag.kind === 'bend-waypoint') {
+      const worldPt = clientToWorld(e.clientX, e.clientY);
+      const nx = snapToGrid ? snapToGridValue(worldPt.x, GRID_SIZE) : Math.round(worldPt.x);
+      const ny = snapToGrid ? snapToGridValue(worldPt.y, GRID_SIZE) : Math.round(worldPt.y);
+      drag.moved = true;
+      const nextWps = drag.waypoints.map((pt, i) =>
+        i === drag.index ? { x: nx, y: ny } : pt
+      );
+      drag.waypoints = nextWps;
+      if (drag.targetKind === 'edge') {
+        onUpdateEdgeWaypointsLive(drag.id, nextWps);
+      } else {
+        onUpdateFreeLineLive(drag.id, { waypoints: nextWps });
+      }
+      return;
+    }
+
+    if (drag.kind === 'free-line-end') {
+      const worldPt = clientToWorld(e.clientX, e.clientY);
+      const nx = snapToGrid ? snapToGridValue(worldPt.x, GRID_SIZE) : Math.round(worldPt.x);
+      const ny = snapToGrid ? snapToGridValue(worldPt.y, GRID_SIZE) : Math.round(worldPt.y);
+      const hitNode = findNodeAtWorldPoint(worldPt.x, worldPt.y);
+      setSnapTargetNodeId(hitNode?.id ?? null);
+      drag.moved = true;
+      if (drag.end === 'start') {
+        onUpdateFreeLineLive(drag.lineId, {
+          startNodeId: null,
+          startPoint: hitNode ? { x: hitNode.x, y: hitNode.y } : { x: nx, y: ny },
+        });
+      } else {
+        onUpdateFreeLineLive(drag.lineId, {
+          endNodeId: null,
+          endPoint: hitNode ? { x: hitNode.x, y: hitNode.y } : { x: nx, y: ny },
+        });
+      }
+      return;
+    }
+
+    if (drag.kind === 'edge-end') {
+      const worldPt = clientToWorld(e.clientX, e.clientY);
+      const otherNodeId =
+        drag.end === 'start' ? drag.edge.target : drag.edge.source;
+      const hitNode = findNodeAtWorldPoint(worldPt.x, worldPt.y, otherNodeId);
+      setSnapTargetNodeId(hitNode?.id ?? null);
+      drag.moved = true;
+      setConnectingPreview({
+        sourceId: otherNodeId,
+        startX: drag.anchorX,
+        startY: drag.anchorY,
         currX: hitNode ? hitNode.x : worldPt.x,
         currY: hitNode ? hitNode.y : worldPt.y,
         targetId: hitNode?.id ?? null,
@@ -1337,12 +1491,107 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
 
     if (drag.kind === 'connect') {
       const worldPt = clientToWorld(e.clientX, e.clientY);
-      const targetNode = findNodeAtWorldPoint(worldPt.x, worldPt.y, drag.sourceId);
-      if (targetNode) {
+      const targetNode = findNodeAtWorldPoint(
+        worldPt.x,
+        worldPt.y,
+        drag.sourceId ?? undefined
+      );
+      const dist = Math.hypot(
+        worldPt.x - drag.startWorldX,
+        worldPt.y - drag.startWorldY
+      );
+      if (drag.sourceId && targetNode) {
         onConnectNodes(drag.sourceId, targetNode.id);
+      } else if (dist > 14) {
+        const endX = snapToGrid
+          ? snapToGridValue(worldPt.x, GRID_SIZE)
+          : Math.round(worldPt.x);
+        const endY = snapToGrid
+          ? snapToGridValue(worldPt.y, GRID_SIZE)
+          : Math.round(worldPt.y);
+        const newLine: FreeLine = {
+          id: `fl-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+          startNodeId: drag.sourceId,
+          startPoint: {
+            x: Math.round(drag.startWorldX),
+            y: Math.round(drag.startWorldY),
+          },
+          endNodeId: targetNode?.id ?? null,
+          endPoint: targetNode
+            ? { x: Math.round(targetNode.x), y: Math.round(targetNode.y) }
+            : { x: endX, y: endY },
+          routing: drag.sourceId || targetNode ? routing : 'straight',
+          pattern: 'solid',
+          arrowMode: 'end',
+          waypoints: [],
+        };
+        onAddFreeLine(newLine);
       }
       setConnectingPreview(null);
       dragStateRef.current = null;
+      return;
+    }
+
+    if (drag.kind === 'bend-waypoint') {
+      onEndInteraction();
+      dragStateRef.current = null;
+      setIsInteracting(false);
+      return;
+    }
+
+    if (drag.kind === 'free-line-end') {
+      const worldPt = clientToWorld(e.clientX, e.clientY);
+      const nx = snapToGrid ? snapToGridValue(worldPt.x, GRID_SIZE) : Math.round(worldPt.x);
+      const ny = snapToGrid ? snapToGridValue(worldPt.y, GRID_SIZE) : Math.round(worldPt.y);
+      const hitNode = findNodeAtWorldPoint(worldPt.x, worldPt.y);
+      if (drag.end === 'start') {
+        onUpdateFreeLineLive(drag.lineId, {
+          startNodeId: hitNode?.id ?? null,
+          startPoint: hitNode
+            ? { x: Math.round(hitNode.x), y: Math.round(hitNode.y) }
+            : { x: nx, y: ny },
+        });
+      } else {
+        onUpdateFreeLineLive(drag.lineId, {
+          endNodeId: hitNode?.id ?? null,
+          endPoint: hitNode
+            ? { x: Math.round(hitNode.x), y: Math.round(hitNode.y) }
+            : { x: nx, y: ny },
+        });
+      }
+      onEndInteraction();
+      setSnapTargetNodeId(null);
+      dragStateRef.current = null;
+      setIsInteracting(false);
+      return;
+    }
+
+    if (drag.kind === 'edge-end') {
+      const worldPt = clientToWorld(e.clientX, e.clientY);
+      const otherNodeId =
+        drag.end === 'start' ? drag.edge.target : drag.edge.source;
+      const origNodeId =
+        drag.end === 'start' ? drag.edge.source : drag.edge.target;
+      const hitNode = findNodeAtWorldPoint(worldPt.x, worldPt.y, otherNodeId);
+      const movedDist = Math.hypot(
+        worldPt.x - drag.origEndX,
+        worldPt.y - drag.origEndY
+      );
+      if (hitNode && hitNode.id !== origNodeId) {
+        onReconnectEdge(drag.edge, drag.end, hitNode.id);
+      } else if (!hitNode && movedDist > 12) {
+        const nx = snapToGrid
+          ? snapToGridValue(worldPt.x, GRID_SIZE)
+          : Math.round(worldPt.x);
+        const ny = snapToGrid
+          ? snapToGridValue(worldPt.y, GRID_SIZE)
+          : Math.round(worldPt.y);
+        onConvertEdgeToFreeLine(drag.edge, drag.end, { x: nx, y: ny });
+      }
+      setConnectingPreview(null);
+      setSnapTargetNodeId(null);
+      dragStateRef.current = null;
+      setIsInteracting(false);
       return;
     }
 
@@ -1394,6 +1643,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
         onSelect({
           nodeIds: hitNodeIds,
           edgeId: null,
+          freeLineId: null,
           groupId: null,
           textIds: hitTextIds,
           imageIds: hitImageIds,
@@ -1416,6 +1666,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           onSelect({
             nodeIds: nextIds,
             edgeId: null,
+            freeLineId: null,
             groupId: null,
             textIds: selection.textIds,
             imageIds: selection.imageIds,
@@ -1424,6 +1675,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           onSelect({
             nodeIds: [drag.clickedNodeId],
             edgeId: null,
+            freeLineId: null,
             groupId: null,
             textIds: [],
             imageIds: [],
@@ -1442,6 +1694,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           onSelect({
             nodeIds: selection.nodeIds,
             edgeId: null,
+            freeLineId: null,
             groupId: null,
             textIds: nextTextIds,
             imageIds: selection.imageIds,
@@ -1450,6 +1703,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           onSelect({
             nodeIds: [],
             edgeId: null,
+            freeLineId: null,
             groupId: null,
             textIds: [drag.clickedTextId],
             imageIds: [],
@@ -1468,6 +1722,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           onSelect({
             nodeIds: selection.nodeIds,
             edgeId: null,
+            freeLineId: null,
             groupId: null,
             textIds: selection.textIds,
             imageIds: nextImageIds,
@@ -1476,6 +1731,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           onSelect({
             nodeIds: [],
             edgeId: null,
+            freeLineId: null,
             groupId: null,
             textIds: [],
             imageIds: [drag.clickedImageId],
@@ -1498,6 +1754,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
         onSelect({
           nodeIds: [],
           edgeId: null,
+          freeLineId: null,
           groupId: drag.groupId,
           textIds: [],
           imageIds: [],
@@ -1515,20 +1772,32 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
     setDraggingNodeIds(new Set());
   };
 
+  const resolvedFreeLines = useMemo(() => {
+    const nodeById = new Map<string, LayoutNode>();
+    for (const n of layout.nodes) nodeById.set(n.id, n);
+    return freeLines.map((line) => ({
+      line,
+      route: computeFreeLineRoute(line, nodeById, direction),
+    }));
+  }, [freeLines, layout.nodes, direction]);
+
   const uniqueEdgeColors = useMemo(() => {
     const colors = new Set<string>([theme.edgeStroke, '#111111']);
     for (const e of layout.edges) {
       const st = resolveEdgeStyle(e, theme, edgeStyles[e.id]);
       colors.add(st.stroke);
     }
+    for (const fl of freeLines) {
+      if (fl.stroke) colors.add(fl.stroke);
+    }
     return Array.from(colors);
-  }, [layout.edges, theme, edgeStyles]);
+  }, [layout.edges, freeLines, theme, edgeStyles]);
 
   const manualOverrideCount = useMemo(
     () =>
       Object.values(manualOffsets).filter((o) => o && (o.dx !== 0 || o.dy !== 0))
-        .length,
-    [manualOffsets]
+        .length + lockedPositionCount,
+    [manualOffsets, lockedPositionCount]
   );
 
   const activeBg = transparentCanvas ? 'transparent' : customBg ?? theme.canvasBg;
@@ -1587,20 +1856,21 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
   const hasAnySelection =
     selection.nodeIds.length > 0 ||
     selection.edgeId !== null ||
+    selection.freeLineId !== null ||
     selection.groupId !== null ||
     selection.textIds.length > 0 ||
     selection.imageIds.length > 0;
 
   const canvasCursorMode = isPanning
     ? 'grabbing'
-    : canvasMode && activeTool === 'add-text'
+    : visualToolsActive && activeTool === 'add-text'
       ? 'text-place'
-      : canvasMode &&
+      : visualToolsActive &&
           (activeTool === 'add-shape' ||
             activeTool === 'add-group' ||
             activeTool === 'connect')
         ? 'crosshair'
-        : canvasMode && activeTool === 'select'
+        : visualToolsActive && activeTool === 'select'
           ? 'default'
           : 'grab';
 
@@ -1615,11 +1885,11 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
             ? 'cursor-default'
             : 'cursor-grab';
 
-  const activeToolHint = canvasMode
+  const activeToolHint = visualToolsActive
     ? activeTool === 'add-shape'
       ? t.clickCanvasToPlaceShape
       : activeTool === 'connect'
-        ? t.dragPortToConnect
+        ? t.dragLineHint
         : activeTool === 'add-group'
           ? t.clickCanvasToPlaceGroup
           : activeTool === 'add-text'
@@ -1651,7 +1921,8 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
     layout.nodes.length === 0 &&
     groups.length === 0 &&
     texts.length === 0 &&
-    images.length === 0;
+    images.length === 0 &&
+    freeLines.length === 0;
 
   const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
     if (e.dataTransfer.types.includes('Files')) {
@@ -1685,6 +1956,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
       data-testid="diagram-canvas"
       data-node-count={layout.nodes.length}
       data-edge-count={layout.edges.length}
+      data-free-line-count={freeLines.length}
       data-group-count={groups.length}
       data-text-count={texts.length}
       data-image-count={images.length}
@@ -1707,6 +1979,23 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           : ''
       } ${canvasCursorClass}`}
     >
+      {/* Mobile-Only Floating Tools Toggle Button (top-left) */}
+      <button
+        type="button"
+        data-canvas-ui="true"
+        data-testid="mobile-tools-toggle"
+        onClick={onToggleMobileTools}
+        aria-pressed={mobileToolsOpen}
+        className={`md:hidden neo-btn absolute top-2 left-2 z-30 h-11 px-2.5 max-w-[84px] rounded-xl text-xs font-extrabold flex items-center gap-1 whitespace-nowrap overflow-hidden ${
+          mobileToolsOpen
+            ? 'bg-[#C6F662] text-[#111111]'
+            : 'bg-[#FFD17A] text-[#111111]'
+        }`}
+      >
+        <Wrench className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        <span className="truncate">{t.mobileToolsToggle}</span>
+      </button>
+
       {/* Top-Center Active Tool Hint Pill (Zero Overlap with Dock or Bottom Bar) */}
       {activeToolHint && (
         <div
@@ -1714,7 +2003,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
           data-ui-overlay="true"
           onWheel={(e) => e.stopPropagation()}
           role="status"
-          className="neo-popover animate-pop-in absolute top-[132px] sm:top-[76px] md:top-3 left-1/2 -translate-x-1/2 z-30 pl-3.5 pr-1.5 py-1.5 rounded-full bg-[#FFD17A] text-[#111111] text-xs font-extrabold flex items-center gap-2 max-w-[calc(100%-32px)]"
+          className="neo-popover animate-pop-in absolute top-[62px] md:top-3 left-1/2 -translate-x-1/2 z-30 pl-3.5 pr-1.5 py-1.5 rounded-full bg-[#FFD17A] text-[#111111] text-xs font-extrabold flex items-center gap-2 max-w-[calc(100%-24px)]"
         >
           <span className="truncate">{activeToolHint}</span>
           <button
@@ -1781,26 +2070,42 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
         </svg>
       )}
 
-      {/* Floating Canvas Mode Visual Tool Dock */}
-      {canvasMode && (
-        <CanvasToolDock
-          activeTool={activeTool}
-          onSelectTool={onSelectTool}
-          activeShape={activeShape}
-          onSelectShape={onSelectShape}
-          onQuickAddShape={(shape) => onQuickAddShape(shape)}
-          onQuickAddGroup={(label) => onQuickAddGroup(label)}
-          onAddImageFiles={(files) => onAddImageFiles(files)}
-          hasSelection={hasAnySelection}
-          canDuplicate={
-            selection.nodeIds.length > 0 ||
-            selection.textIds.length > 0 ||
-            selection.imageIds.length > 0
+      {/* Floating Visual Tool Dock (Desktop when canvasMode, Mobile when mobileToolsOpen) */}
+      {(canvasMode || mobileToolsOpen) && (
+        <div
+          className={
+            canvasMode && mobileToolsOpen
+              ? 'block'
+              : canvasMode
+                ? 'hidden md:block'
+                : 'block md:hidden'
           }
-          onDuplicate={onDuplicate}
-          onDelete={onDeleteSelection}
-          t={t}
-        />
+        >
+          <CanvasToolDock
+            activeTool={activeTool}
+            onSelectTool={onSelectTool}
+            activeShape={activeShape}
+            onSelectShape={onSelectShape}
+            onQuickAddShape={(shape) => onQuickAddShape(shape)}
+            onQuickAddGroup={(label) => onQuickAddGroup(label)}
+            onAddImageFiles={(files) => onAddImageFiles(files)}
+            snapToGrid={snapToGrid}
+            onToggleSnapToGrid={onToggleSnapToGrid}
+            onResetLayout={() => {
+              onResetLayout();
+              requestAnimationFrame(() => fitToScreen());
+            }}
+            hasSelection={hasAnySelection}
+            canDuplicate={
+              selection.nodeIds.length > 0 ||
+              selection.textIds.length > 0 ||
+              selection.imageIds.length > 0
+            }
+            onDuplicate={onDuplicate}
+            onDelete={onDeleteSelection}
+            t={t}
+          />
+        </div>
       )}
 
       {/* Multi-Select Floating Alignment Bar */}
@@ -1995,6 +2300,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
                       onSelect({
                         nodeIds: [],
                         edgeId: edge.id,
+                        freeLineId: null,
                         groupId: null,
                         textIds: [],
                         imageIds: [],
@@ -2006,6 +2312,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
                         onSelect({
                           nodeIds: [],
                           edgeId: edge.id,
+                          freeLineId: null,
                           groupId: null,
                           textIds: [],
                           imageIds: [],
@@ -2078,6 +2385,121 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
                   </g>
                 );
               })}
+
+              {/* Standalone & Open-Ended Free Lines */}
+              {resolvedFreeLines.map(({ line, route }) => {
+                const stroke = line.stroke ?? theme.edgeStroke;
+                const strokeWidth = line.pattern === 'thick' ? 4 : 2.5;
+                const dashArray =
+                  line.pattern === 'dashed'
+                    ? '8 6'
+                    : line.pattern === 'dotted'
+                      ? '2.5 5.5'
+                      : undefined;
+                const isSelected = selection.freeLineId === line.id;
+                const labelW = line.label
+                  ? Math.max(40, line.label.length * 7.8 + 18)
+                  : 0;
+                const labelH = 24;
+
+                return (
+                  <g
+                    key={line.id}
+                    data-free-line-id={line.id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={
+                      line.label ? `Free line labeled ${line.label}` : 'Free line'
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onSelect({
+                        nodeIds: [],
+                        edgeId: null,
+                        freeLineId: line.id,
+                        groupId: null,
+                        textIds: [],
+                        imageIds: [],
+                      });
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        onSelect({
+                          nodeIds: [],
+                          edgeId: null,
+                          freeLineId: line.id,
+                          groupId: null,
+                          textIds: [],
+                          imageIds: [],
+                        });
+                      }
+                    }}
+                    className="cursor-pointer focus:outline-none"
+                  >
+                    <path
+                      d={route.pathD}
+                      fill="none"
+                      stroke="transparent"
+                      strokeWidth={18}
+                    />
+                    {isSelected && (
+                      <path
+                        d={route.pathD}
+                        fill="none"
+                        stroke="#B6A1FF"
+                        strokeWidth={strokeWidth + 6}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity={0.8}
+                      />
+                    )}
+                    <path
+                      d={route.pathD}
+                      fill="none"
+                      stroke={stroke}
+                      strokeWidth={strokeWidth}
+                      strokeDasharray={dashArray}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      markerEnd={
+                        line.arrowMode === 'end' || line.arrowMode === 'both'
+                          ? `url(#${colorToMarkerId('end', stroke)})`
+                          : undefined
+                      }
+                      markerStart={
+                        line.arrowMode === 'both'
+                          ? `url(#${colorToMarkerId('start', stroke)})`
+                          : undefined
+                      }
+                    />
+                    {line.label && (
+                      <g>
+                        <rect
+                          x={route.labelPos.x - labelW / 2}
+                          y={route.labelPos.y - labelH / 2}
+                          width={labelW}
+                          height={labelH}
+                          rx={6}
+                          fill={isSelected ? '#C6F662' : theme.edgeLabelBg}
+                          stroke={isSelected ? '#111111' : theme.edgeLabelBorder}
+                          strokeWidth={1.6}
+                        />
+                        <text
+                          x={route.labelPos.x}
+                          y={route.labelPos.y + 4.5}
+                          textAnchor="middle"
+                          fontSize="12"
+                          fontWeight="700"
+                          fill={isSelected ? '#111111' : theme.edgeLabelText}
+                        >
+                          {line.label}
+                        </text>
+                      </g>
+                    )}
+                  </g>
+                );
+              })}
             </g>
 
             {/* Layer 3: Nodes */}
@@ -2097,14 +2519,17 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
                   selection.imageIds.length === 0;
                 const isDragging = draggingNodeIds.has(node.id);
                 const isFresh = freshNodeIds.has(node.id);
-                const isConnectTarget = connectingPreview?.targetId === node.id;
+                const isConnectTarget =
+                  connectingPreview?.targetId === node.id ||
+                  snapTargetNodeId === node.id;
 
                 const showPorts =
-                  (canvasMode &&
+                  (visualToolsActive &&
                     (activeTool === 'connect' ||
                       hoveredNodeId === node.id ||
                       isSingleSelected ||
-                      connectingPreview !== null)) ||
+                      connectingPreview !== null ||
+                      snapTargetNodeId !== null)) ||
                   false;
 
                 const nodeImage = styleOv?.image;
@@ -2185,6 +2610,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
                         onSelect({
                           nodeIds: [node.id],
                           edgeId: null,
+                          freeLineId: null,
                           groupId: null,
                           textIds: [],
                           imageIds: [],
@@ -2457,6 +2883,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
                         onSelect({
                           nodeIds: [],
                           edgeId: null,
+                          freeLineId: null,
                           groupId: null,
                           textIds: [],
                           imageIds: [img.id],
@@ -2656,6 +3083,7 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
                         onSelect({
                           nodeIds: [],
                           edgeId: null,
+                          freeLineId: null,
                           groupId: null,
                           textIds: [txt.id],
                           imageIds: [],
@@ -2799,6 +3227,203 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
                 );
               })}
             </g>
+
+            {/* Layer 4.5: Selected Edge & FreeLine Bend Handles, + Midpoint Handles & Endpoint Handles */}
+            {(() => {
+              const selEdge = selection.edgeId
+                ? layout.edges.find((ed) => ed.id === selection.edgeId) ?? null
+                : null;
+              const selFree = selection.freeLineId
+                ? resolvedFreeLines.find((item) => item.line.id === selection.freeLineId) ??
+                  null
+                : null;
+
+              if (!selEdge && !selFree) return null;
+
+              const targetKind: 'edge' | 'freeLine' = selFree ? 'freeLine' : 'edge';
+              const targetId = selFree ? selFree.line.id : selEdge!.id;
+              const startPt = selFree
+                ? selFree.route.start
+                : selEdge!.points[0];
+              const endPt = selFree
+                ? selFree.route.end
+                : selEdge!.points[selEdge!.points.length - 1];
+              const waypoints: Point[] = selFree
+                ? selFree.line.waypoints ?? []
+                : edgeStyles[selEdge!.id]?.waypoints ?? [];
+              const fallbackMid = selFree ? selFree.route.labelPos : selEdge!.labelPos;
+
+              const controlChain: Point[] = [startPt, ...waypoints, endPt];
+              const midpoints: Array<{ segIdx: number; pt: Point }> =
+                waypoints.length === 0
+                  ? [{ segIdx: 0, pt: fallbackMid }]
+                  : controlChain.slice(0, -1).map((a, idx) => ({
+                      segIdx: idx,
+                      pt: {
+                        x: Math.round((a.x + controlChain[idx + 1].x) / 2),
+                        y: Math.round((a.y + controlChain[idx + 1].y) / 2),
+                      },
+                    }));
+
+              return (
+                <g id="selected-line-handles">
+                  {/* + Midpoint Handles (click/drag to insert a new bend handle) */}
+                  {midpoints.map((mp) => (
+                    <g
+                      key={`mid-${mp.segIdx}`}
+                      data-add-bend-handle={`${targetKind}:${targetId}:${mp.segIdx}`}
+                      transform={`translate(${mp.pt.x}, ${mp.pt.y})`}
+                      className="cursor-pointer"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        if (e.button !== 0 && e.pointerType === 'mouse') return;
+                        containerRef.current?.setPointerCapture(e.pointerId);
+                        onBeginInteraction();
+                        setIsInteracting(true);
+                        const inserted = [
+                          ...waypoints.slice(0, mp.segIdx),
+                          { x: Math.round(mp.pt.x), y: Math.round(mp.pt.y) },
+                          ...waypoints.slice(mp.segIdx),
+                        ];
+                        if (targetKind === 'edge') {
+                          onUpdateEdgeWaypointsLive(targetId, inserted);
+                        } else {
+                          onUpdateFreeLineLive(targetId, { waypoints: inserted });
+                        }
+                        dragStateRef.current = {
+                          kind: 'bend-waypoint',
+                          pointerId: e.pointerId,
+                          targetKind,
+                          id: targetId,
+                          index: mp.segIdx,
+                          waypoints: inserted,
+                          moved: true,
+                        };
+                      }}
+                    >
+                      <circle
+                        cx={0}
+                        cy={0}
+                        r={6.5}
+                        fill="#C6F662"
+                        stroke="#111111"
+                        strokeWidth={2}
+                      />
+                      <line
+                        x1={-3}
+                        y1={0}
+                        x2={3}
+                        y2={0}
+                        stroke="#111111"
+                        strokeWidth={1.8}
+                        strokeLinecap="round"
+                        className="pointer-events-none"
+                      />
+                      <line
+                        x1={0}
+                        y1={-3}
+                        x2={0}
+                        y2={3}
+                        stroke="#111111"
+                        strokeWidth={1.8}
+                        strokeLinecap="round"
+                        className="pointer-events-none"
+                      />
+                    </g>
+                  ))}
+
+                  {/* Existing Circular Bend Handles (drag to bend, double-click to remove) */}
+                  {waypoints.map((wp, idx) => (
+                    <circle
+                      key={`wp-${idx}`}
+                      data-bend-handle={`${targetKind}:${targetId}:${idx}`}
+                      cx={wp.x}
+                      cy={wp.y}
+                      r={7}
+                      fill="#FFFFFF"
+                      stroke="#111111"
+                      strokeWidth={2.5}
+                      className="cursor-move"
+                      onPointerDown={(e) => {
+                        e.stopPropagation();
+                        if (e.button !== 0 && e.pointerType === 'mouse') return;
+                        containerRef.current?.setPointerCapture(e.pointerId);
+                        onBeginInteraction();
+                        setIsInteracting(true);
+                        dragStateRef.current = {
+                          kind: 'bend-waypoint',
+                          pointerId: e.pointerId,
+                          targetKind,
+                          id: targetId,
+                          index: idx,
+                          waypoints: [...waypoints],
+                          moved: false,
+                        };
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        const next = waypoints.filter((_, i) => i !== idx);
+                        if (targetKind === 'edge') {
+                          onCommitEdgeWaypoints(targetId, next);
+                        } else {
+                          onCommitFreeLineWaypoints(targetId, next);
+                        }
+                      }}
+                    />
+                  ))}
+
+                  {/* Start & End Draggable Endpoint Handles (free move or snap to node port) */}
+                  {(['start', 'end'] as const).map((end) => {
+                    const pt = end === 'start' ? startPt : endPt;
+                    const anchor = end === 'start' ? endPt : startPt;
+                    return (
+                      <rect
+                        key={`end-${end}`}
+                        data-line-end-handle={`${targetKind}:${targetId}:${end}`}
+                        x={pt.x - 6}
+                        y={pt.y - 6}
+                        width={12}
+                        height={12}
+                        rx={3}
+                        fill="#FFD17A"
+                        stroke="#111111"
+                        strokeWidth={2.2}
+                        className="cursor-crosshair"
+                        onPointerDown={(e) => {
+                          e.stopPropagation();
+                          if (e.button !== 0 && e.pointerType === 'mouse') return;
+                          containerRef.current?.setPointerCapture(e.pointerId);
+                          if (selFree) {
+                            onBeginInteraction();
+                            setIsInteracting(true);
+                            dragStateRef.current = {
+                              kind: 'free-line-end',
+                              pointerId: e.pointerId,
+                              lineId: selFree.line.id,
+                              end,
+                              moved: false,
+                            };
+                          } else if (selEdge) {
+                            setIsInteracting(true);
+                            dragStateRef.current = {
+                              kind: 'edge-end',
+                              pointerId: e.pointerId,
+                              edge: selEdge,
+                              end,
+                              anchorX: anchor.x,
+                              anchorY: anchor.y,
+                              origEndX: pt.x,
+                              origEndY: pt.y,
+                              moved: false,
+                            };
+                          }
+                        }}
+                      />
+                    );
+                  })}
+                </g>
+              );
+            })()}
 
             {/* Layer 5: Live Drag-to-Connect Preview Arrow */}
             {connectingPreview && (
@@ -3045,30 +3670,32 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
       {/* Contextual Inspector Slot (Node, Edge, Group, or Text Inspector) */}
       <div data-canvas-ui="true">{children}</div>
 
-      {/* Collapsible Interactive Canvas Mini-Map (above zoom bar, zero overlap) */}
-      <MiniMap
-        layout={layout}
-        groups={groups}
-        texts={texts}
-        images={images}
-        theme={theme}
-        mode={mode}
-        nodeStyles={nodeStyles}
-        viewport={viewport}
-        containerSize={containerSize}
-        onPanToWorld={handlePanToWorld}
-        collapsed={miniMapCollapsed}
-        onToggleCollapsed={() => setMiniMapCollapsed((c) => !c)}
-        t={t}
-      />
+      {/* Collapsible Interactive Canvas Mini-Map (Desktop/Tablet only so mobile canvas stays wide open) */}
+      <div className="hidden md:block">
+        <MiniMap
+          layout={layout}
+          groups={groups}
+          texts={texts}
+          images={images}
+          theme={theme}
+          mode={mode}
+          nodeStyles={nodeStyles}
+          viewport={viewport}
+          containerSize={containerSize}
+          onPanToWorld={handlePanToWorld}
+          collapsed={miniMapCollapsed}
+          onToggleCollapsed={() => setMiniMapCollapsed((c) => !c)}
+          t={t}
+        />
+      </div>
 
-      {/* Bottom Canvas Floating Controls */}
+      {/* Bottom Canvas Floating Controls (Zero-clip on mobile: only compact Zoom pill bottom-right) */}
       <div
         data-canvas-ui="true"
-        className="pointer-events-none absolute left-2.5 right-2.5 sm:left-3 sm:right-3 bottom-2.5 sm:bottom-3 flex items-center justify-between gap-2 z-20"
+        className="pointer-events-none absolute left-2 right-2 sm:left-3 sm:right-3 bottom-2 sm:bottom-3 flex items-center justify-end md:justify-between gap-2 z-20"
       >
-        {/* Left Cluster: Quick Add Text & Image (Split Mode) + Snap to Grid + Reset Auto-Layout */}
-        <div className="pointer-events-auto flex items-center gap-1.5 sm:gap-2">
+        {/* Left Cluster (Desktop / Tablet only): Quick Add Text & Image (Split Mode) + Snap to Grid + Reset Auto-Layout */}
+        <div className="pointer-events-auto hidden md:flex items-center gap-1.5 sm:gap-2">
           {!canvasMode && (
             <>
               <button
@@ -3079,20 +3706,20 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
                 }}
                 aria-label={t.toolAddText}
                 title={t.toolAddText}
-                className="neo-btn h-11 w-11 sm:w-auto md:h-9 sm:px-3 rounded-[10px] bg-[#FFD17A] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="neo-btn h-9 px-3 rounded-[10px] bg-[#FFD17A] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <Type className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">{t.toolAddText}</span>
+                <span>{t.toolAddText}</span>
               </button>
               <button
                 type="button"
                 onClick={() => splitImageInputRef.current?.click()}
                 aria-label={t.toolAddImage}
                 title={t.toolAddImage}
-                className="neo-btn h-11 w-11 sm:w-auto md:h-9 sm:px-3 rounded-[10px] bg-[#A5E3FF] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap"
+                className="neo-btn h-9 px-3 rounded-[10px] bg-[#A5E3FF] text-[#111111] text-xs font-extrabold flex items-center justify-center gap-1.5 whitespace-nowrap"
               >
                 <ImagePlus className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span className="hidden sm:inline">{t.toolAddImage}</span>
+                <span>{t.toolAddImage}</span>
               </button>
             </>
           )}
@@ -3103,14 +3730,14 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
             aria-pressed={snapToGrid}
             aria-label={t.snapGrid}
             title={t.snapGrid}
-            className={`neo-btn h-11 w-11 sm:w-auto md:h-9 sm:px-3 rounded-[10px] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap ${
+            className={`neo-btn h-9 px-3 rounded-[10px] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap ${
               snapToGrid
                 ? 'bg-[#C6F662] text-[#111111]'
                 : 'bg-white dark:bg-[#1C1C20] text-[#111111] dark:text-[#F4F1EA]'
             }`}
           >
             <Grid3X3 className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">{t.snapGrid}</span>
+            <span>{t.snapGrid}</span>
           </button>
 
           <button
@@ -3126,27 +3753,25 @@ export const DiagramCanvas: React.FC<DiagramCanvasProps> = ({
                 : t.resetLayout
             }
             title={t.resetLayout}
-            className={`neo-btn h-11 min-w-11 sm:w-auto md:h-9 px-2.5 sm:px-3 rounded-[10px] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap ${
+            className={`neo-btn h-9 px-3 rounded-[10px] text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap ${
               manualOverrideCount > 0
                 ? 'bg-[#FF7A59] text-[#111111]'
                 : 'bg-[#EFECE4] dark:bg-[#26262C] text-[#111111]/65 dark:text-[#F4F1EA]/60'
             }`}
           >
-            <RotateCcw className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">
+            <RotateCcw className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>
               {t.resetLayout}
               {manualOverrideCount > 0 ? ` (${manualOverrideCount})` : ''}
             </span>
-            {manualOverrideCount > 0 && (
-              <span className="sm:hidden tabular-nums font-extrabold">
-                {manualOverrideCount}
-              </span>
-            )}
           </button>
         </div>
 
-        {/* Right Cluster: Zoom Controls & Fit to Screen */}
-        <div className="pointer-events-auto flex items-center gap-0.5 sm:gap-1.5 bg-white dark:bg-[#1C1C20] neo-popover rounded-xl p-1">
+        {/* Right Cluster: Compact Zoom Controls & Fit to Screen */}
+        <div
+          data-testid="canvas-zoom-controls"
+          className="pointer-events-auto flex items-center gap-0.5 sm:gap-1.5 bg-white dark:bg-[#1C1C20] neo-popover rounded-xl p-1"
+        >
           <button
             type="button"
             onClick={() => zoomAtCenter(0.85)}

@@ -32,6 +32,7 @@ import {
   exportSvg,
   exportWebp,
   parseImportedProjectJson,
+  sanitizeProjectFilename,
 } from '../utils/exporter';
 import { TranslationStrings } from '../i18n/translations';
 
@@ -93,19 +94,35 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [isOpen, onClose]);
 
+  const freeLines = project.freeLines ?? [];
+
   const svgOptions = useMemo(
     () => ({
       layout,
       theme,
       mode,
+      direction: project.direction,
       nodeStyles,
       edgeStyles,
       groups,
       texts,
       images,
+      freeLines,
       backgroundColor: customBg ?? theme.canvasBg,
     }),
-    [layout, theme, mode, nodeStyles, edgeStyles, groups, texts, images, customBg]
+    [
+      layout,
+      theme,
+      mode,
+      project.direction,
+      nodeStyles,
+      edgeStyles,
+      groups,
+      texts,
+      images,
+      freeLines,
+      customBg,
+    ]
   );
 
   const previewDataUrl = useMemo(() => {
@@ -114,7 +131,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       (layout.nodes.length === 0 &&
         groups.length === 0 &&
         texts.length === 0 &&
-        images.length === 0)
+        images.length === 0 &&
+        freeLines.length === 0)
     )
       return null;
     const useTransparent =
@@ -130,6 +148,7 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     groups.length,
     texts.length,
     images.length,
+    freeLines.length,
     svgOptions,
     transparent,
     format,
@@ -141,7 +160,8 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     layout.nodes.length === 0 &&
     groups.length === 0 &&
     texts.length === 0 &&
-    images.length === 0;
+    images.length === 0 &&
+    freeLines.length === 0;
 
   const formatTabs: Array<{ id: ExportFormat; label: string }> = [
     { id: 'png', label: 'PNG' },
@@ -163,22 +183,23 @@ export const ExportModal: React.FC<ExportModalProps> = ({
       return;
     }
 
+    const baseName = sanitizeProjectFilename(project.name);
     setIsExporting(true);
     try {
       if (format === 'png') {
-        await exportPng(svgOptions, scale, transparent);
+        await exportPng(svgOptions, scale, transparent, `${baseName}.png`);
         onNotify(`PNG (${scale}x)`, 'success');
       } else if (format === 'jpg') {
-        await exportJpg(svgOptions, scale, jpgQuality);
+        await exportJpg(svgOptions, scale, jpgQuality, `${baseName}.jpg`);
         onNotify(`JPG (${jpgQuality}%)`, 'success');
       } else if (format === 'webp') {
-        await exportWebp(svgOptions, scale, transparent);
+        await exportWebp(svgOptions, scale, transparent, `${baseName}.webp`);
         onNotify(`WebP (${scale}x)`, 'success');
       } else if (format === 'svg') {
-        exportSvg(svgOptions, transparent);
+        exportSvg(svgOptions, transparent, `${baseName}.svg`);
         onNotify('SVG', 'success');
       } else if (format === 'pdf') {
-        await exportPdf(svgOptions);
+        await exportPdf(svgOptions, `${baseName}.pdf`);
         onNotify('PDF', 'success');
       }
     } catch (err) {

@@ -1,15 +1,24 @@
-import { CustomPalette, FlowInkProject, LanguageCode } from '../types/diagram';
+import {
+  CustomPalette,
+  FlowInkProject,
+  LanguageCode,
+  RecentProjectEntry,
+} from '../types/diagram';
 import { DEFAULT_CUSTOM_PALETTE, DEFAULT_FLOWCHART_CODE } from '../data/templates';
 
 const STORAGE_KEY = 'flowink_workspace_v1';
+const RECENT_PROJECTS_KEY = 'flowink_recent_projects_v1';
 const APP_DARK_KEY = 'flowink_dark_mode_v1';
 const LANG_KEY = 'flowink_language_v1';
 const SKIP_COVER_KEY = 'flowink_skip_cover_v1';
 const CUSTOM_PALETTE_KEY = 'flowink_custom_palette_v1';
 
+export const DEFAULT_PROJECT_NAME = 'Untitled Flow';
+
 export function getDefaultProject(): FlowInkProject {
   return {
     version: 1,
+    name: DEFAULT_PROJECT_NAME,
     mode: 'flowchart',
     code: DEFAULT_FLOWCHART_CODE,
     direction: 'TB',
@@ -19,6 +28,7 @@ export function getDefaultProject(): FlowInkProject {
     transparentCanvas: false,
     snapToGrid: false,
     customPalette: { ...DEFAULT_CUSTOM_PALETTE },
+    manualPositions: {},
     manualOffsets: {},
     nodeSizes: {},
     nodeStyles: {},
@@ -26,6 +36,7 @@ export function getDefaultProject(): FlowInkProject {
     groups: [],
     texts: [],
     images: [],
+    freeLines: [],
   };
 }
 
@@ -38,10 +49,18 @@ export function loadProjectFromStorage(): FlowInkProject {
     return {
       ...getDefaultProject(),
       ...parsed,
+      name:
+        typeof parsed.name === 'string' && parsed.name.trim()
+          ? parsed.name.trim()
+          : DEFAULT_PROJECT_NAME,
       customPalette:
         parsed.customPalette && typeof parsed.customPalette === 'object'
           ? { ...DEFAULT_CUSTOM_PALETTE, ...parsed.customPalette }
           : loadSavedCustomPalette(),
+      manualPositions:
+        parsed.manualPositions && typeof parsed.manualPositions === 'object'
+          ? parsed.manualPositions
+          : {},
       manualOffsets: parsed.manualOffsets ?? {},
       nodeSizes: parsed.nodeSizes ?? {},
       nodeStyles: parsed.nodeStyles ?? {},
@@ -49,6 +68,7 @@ export function loadProjectFromStorage(): FlowInkProject {
       groups: Array.isArray(parsed.groups) ? parsed.groups : [],
       texts: Array.isArray(parsed.texts) ? parsed.texts : [],
       images: Array.isArray(parsed.images) ? parsed.images : [],
+      freeLines: Array.isArray(parsed.freeLines) ? parsed.freeLines : [],
     };
   } catch {
     return getDefaultProject();
@@ -61,6 +81,68 @@ export function saveProjectToStorage(project: FlowInkProject): void {
   } catch {
     // Ignore storage quota errors gracefully
   }
+}
+
+export function loadRecentProjects(): RecentProjectEntry[] {
+  try {
+    const raw = window.localStorage.getItem(RECENT_PROJECTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is RecentProjectEntry =>
+          Boolean(item) &&
+          typeof item.id === 'string' &&
+          typeof item.name === 'string' &&
+          typeof item.savedAt === 'number' &&
+          item.project &&
+          typeof item.project.code === 'string'
+      )
+      .slice(0, 5);
+  } catch {
+    return [];
+  }
+}
+
+export function saveProjectToRecents(
+  project: FlowInkProject,
+  maxItems = 5
+): RecentProjectEntry[] {
+  const cleanName =
+    typeof project.name === 'string' && project.name.trim()
+      ? project.name.trim()
+      : DEFAULT_PROJECT_NAME;
+  const normalized: FlowInkProject = {
+    ...project,
+    name: cleanName,
+  };
+  const existing = loadRecentProjects().filter(
+    (entry) => entry.name.toLowerCase() !== cleanName.toLowerCase()
+  );
+  const nextEntry: RecentProjectEntry = {
+    id: `recent-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    name: cleanName,
+    savedAt: Date.now(),
+    project: normalized,
+  };
+  const next = [nextEntry, ...existing].slice(0, maxItems);
+  try {
+    window.localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore storage quota errors gracefully
+  }
+  return next;
+}
+
+export function deleteRecentProject(id: string): RecentProjectEntry[] {
+  const next = loadRecentProjects().filter((entry) => entry.id !== id);
+  try {
+    window.localStorage.setItem(RECENT_PROJECTS_KEY, JSON.stringify(next));
+  } catch {
+    // Ignore
+  }
+  return next;
 }
 
 export function loadSavedCustomPalette(): CustomPalette {

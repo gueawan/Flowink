@@ -52,25 +52,31 @@ export const ImageInspector: React.FC<ImageInspectorProps> = ({
     <div
       data-ui-overlay="true"
       onWheel={(e) => e.stopPropagation()}
-      className="fixed bottom-16 left-3 right-3 md:absolute md:top-3 md:right-3 md:bottom-auto md:left-auto z-30 md:w-[276px] max-h-[68dvh] md:max-h-[calc(100dvh-140px)] flex flex-col rounded-[18px] neo-border neo-shadow-lg bg-[var(--surface-panel)] overflow-hidden"
+      className="neo-popover animate-pop-in fixed bottom-[72px] left-1.5 right-1.5 md:absolute md:top-3 md:right-3 md:bottom-auto md:left-auto z-40 md:w-[276px] max-h-[46dvh] md:max-h-[calc(100dvh-140px)] flex flex-col rounded-2xl bg-white dark:bg-[#1C1C20] overflow-hidden"
       onClick={(e) => e.stopPropagation()}
     >
       {/* Sticky Header */}
-      <div className="flex items-center justify-between px-3.5 py-2.5 bg-[#A5E3FF] text-[#111111] border-b-2 border-[#111111] shrink-0">
-        <div className="flex items-center gap-2 min-w-0">
-          <ImageIcon className="w-4 h-4 shrink-0" />
-          <span className="font-display font-extrabold text-xs uppercase tracking-wider truncate">
-            {t.imageStyleTitle}
-          </span>
+      <div className="bg-[#A5E3FF] text-[#111111] border-b-2 border-[#111111] shrink-0">
+        <div
+          className="md:hidden w-10 h-1 rounded-full bg-[#111111]/35 mx-auto mt-1.5"
+          aria-hidden="true"
+        />
+        <div className="flex items-center justify-between px-3.5 py-2 md:py-2.5">
+          <div className="flex items-center gap-2 min-w-0">
+            <ImageIcon className="w-4 h-4 shrink-0" />
+            <span className="font-display font-extrabold text-xs uppercase tracking-wider truncate">
+              {t.imageStyleTitle}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close"
+            className="w-7 h-7 rounded-[7px] border-2 border-[#111111] bg-[#FFFDF7] text-[#111111] flex items-center justify-center hover:bg-[#FFD17A] cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close"
-          className="w-6 h-6 rounded-[7px] border-2 border-[#111111] bg-[#FFFDF7] text-[#111111] flex items-center justify-center hover:bg-[#FFD17A] cursor-pointer"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
       </div>
 
       {/* Scrollable Body */}

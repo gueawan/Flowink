@@ -2,6 +2,20 @@ import { jsPDF } from 'jspdf';
 import { FlowInkProject } from '../types/diagram';
 import { buildStandaloneSvg, StandaloneSvgOptions } from './svgBuilder';
 
+export function sanitizeProjectFilename(
+  rawName: string | undefined,
+  fallback = 'untitled-flow'
+): string {
+  const cleaned = (rawName ?? '')
+    .trim()
+    .replace(/[<>:"/\\|?*\u0000-\u001F]/g, '')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^\.+|\.+$/g, '')
+    .slice(0, 80);
+  return cleaned || fallback;
+}
+
 function triggerDownload(blob: Blob, filename: string) {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -192,12 +206,14 @@ export async function copySvgToClipboard(
 
 export function exportProjectJson(
   project: FlowInkProject,
-  filename = 'flowink-project.json'
+  filename?: string
 ): void {
+  const targetName =
+    filename ?? `${sanitizeProjectFilename(project.name)}.flowink.json`;
   const blob = new Blob([JSON.stringify(project, null, 2)], {
     type: 'application/json;charset=utf-8',
   });
-  triggerDownload(blob, filename);
+  triggerDownload(blob, targetName);
 }
 
 export function parseImportedProjectJson(rawText: string): FlowInkProject {
@@ -233,6 +249,10 @@ export function parseImportedProjectJson(rawText: string): FlowInkProject {
 
   return {
     version: 1,
+    name:
+      typeof parsed.name === 'string' && parsed.name.trim()
+        ? parsed.name.trim()
+        : 'Untitled Flow',
     mode,
     code: parsed.code,
     direction,
@@ -245,6 +265,10 @@ export function parseImportedProjectJson(rawText: string): FlowInkProject {
       parsed.customPalette && typeof parsed.customPalette === 'object'
         ? parsed.customPalette
         : undefined,
+    manualPositions:
+      parsed.manualPositions && typeof parsed.manualPositions === 'object'
+        ? parsed.manualPositions
+        : {},
     manualOffsets:
       parsed.manualOffsets && typeof parsed.manualOffsets === 'object'
         ? parsed.manualOffsets
@@ -264,5 +288,6 @@ export function parseImportedProjectJson(rawText: string): FlowInkProject {
     groups: Array.isArray(parsed.groups) ? parsed.groups : [],
     texts: Array.isArray(parsed.texts) ? parsed.texts : [],
     images: Array.isArray(parsed.images) ? parsed.images : [],
+    freeLines: Array.isArray(parsed.freeLines) ? parsed.freeLines : [],
   };
 }

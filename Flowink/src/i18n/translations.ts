@@ -5,6 +5,7 @@ import {
   NewFeatureTranslationStrings,
 } from './extraLanguages';
 import { V5_TRANSLATIONS, V5TranslationStrings } from './v5Strings';
+import { V7_TRANSLATIONS, V7TranslationStrings } from './v7Strings';
 import { buildFlowInkAiPrompt } from '../engine/jsonImport';
 
 export interface LanguageMeta {
@@ -198,7 +199,8 @@ interface BaseTranslationStrings {
 
 export type TranslationStrings = BaseTranslationStrings &
   NewFeatureTranslationStrings &
-  V5TranslationStrings;
+  V5TranslationStrings &
+  V7TranslationStrings;
 
 const EN: BaseTranslationStrings = {
   coverTagline: 'Write structure. Draw clarity.',
@@ -1189,18 +1191,18 @@ const JA: BaseTranslationStrings = {
 };
 
 export const TRANSLATIONS: Record<LanguageCode, TranslationStrings> = {
-  en: { ...EN, ...NEW_FEATURE_TRANSLATIONS.en, ...V5_TRANSLATIONS.en },
-  id: { ...ID, ...NEW_FEATURE_TRANSLATIONS.id, ...V5_TRANSLATIONS.id },
-  jv: { ...JV, ...NEW_FEATURE_TRANSLATIONS.jv, ...V5_TRANSLATIONS.jv },
-  su: { ...SU, ...NEW_FEATURE_TRANSLATIONS.su, ...V5_TRANSLATIONS.su },
-  ms: { ...EXTRA_LANGUAGE_BASE.ms, ...NEW_FEATURE_TRANSLATIONS.ms, ...V5_TRANSLATIONS.ms },
-  ko: { ...KO, ...NEW_FEATURE_TRANSLATIONS.ko, ...V5_TRANSLATIONS.ko },
-  ja: { ...JA, ...NEW_FEATURE_TRANSLATIONS.ja, ...V5_TRANSLATIONS.ja },
-  zh: { ...EXTRA_LANGUAGE_BASE.zh, ...NEW_FEATURE_TRANSLATIONS.zh, ...V5_TRANSLATIONS.zh },
-  es: { ...EXTRA_LANGUAGE_BASE.es, ...NEW_FEATURE_TRANSLATIONS.es, ...V5_TRANSLATIONS.es },
-  fr: { ...EXTRA_LANGUAGE_BASE.fr, ...NEW_FEATURE_TRANSLATIONS.fr, ...V5_TRANSLATIONS.fr },
-  de: { ...EXTRA_LANGUAGE_BASE.de, ...NEW_FEATURE_TRANSLATIONS.de, ...V5_TRANSLATIONS.de },
-  ar: { ...EXTRA_LANGUAGE_BASE.ar, ...NEW_FEATURE_TRANSLATIONS.ar, ...V5_TRANSLATIONS.ar },
+  en: { ...EN, ...NEW_FEATURE_TRANSLATIONS.en, ...V5_TRANSLATIONS.en, ...V7_TRANSLATIONS.en },
+  id: { ...ID, ...NEW_FEATURE_TRANSLATIONS.id, ...V5_TRANSLATIONS.id, ...V7_TRANSLATIONS.id },
+  jv: { ...JV, ...NEW_FEATURE_TRANSLATIONS.jv, ...V5_TRANSLATIONS.jv, ...V7_TRANSLATIONS.jv },
+  su: { ...SU, ...NEW_FEATURE_TRANSLATIONS.su, ...V5_TRANSLATIONS.su, ...V7_TRANSLATIONS.su },
+  ms: { ...EXTRA_LANGUAGE_BASE.ms, ...NEW_FEATURE_TRANSLATIONS.ms, ...V5_TRANSLATIONS.ms, ...V7_TRANSLATIONS.ms },
+  ko: { ...KO, ...NEW_FEATURE_TRANSLATIONS.ko, ...V5_TRANSLATIONS.ko, ...V7_TRANSLATIONS.ko },
+  ja: { ...JA, ...NEW_FEATURE_TRANSLATIONS.ja, ...V5_TRANSLATIONS.ja, ...V7_TRANSLATIONS.ja },
+  zh: { ...EXTRA_LANGUAGE_BASE.zh, ...NEW_FEATURE_TRANSLATIONS.zh, ...V5_TRANSLATIONS.zh, ...V7_TRANSLATIONS.zh },
+  es: { ...EXTRA_LANGUAGE_BASE.es, ...NEW_FEATURE_TRANSLATIONS.es, ...V5_TRANSLATIONS.es, ...V7_TRANSLATIONS.es },
+  fr: { ...EXTRA_LANGUAGE_BASE.fr, ...NEW_FEATURE_TRANSLATIONS.fr, ...V5_TRANSLATIONS.fr, ...V7_TRANSLATIONS.fr },
+  de: { ...EXTRA_LANGUAGE_BASE.de, ...NEW_FEATURE_TRANSLATIONS.de, ...V5_TRANSLATIONS.de, ...V7_TRANSLATIONS.de },
+  ar: { ...EXTRA_LANGUAGE_BASE.ar, ...NEW_FEATURE_TRANSLATIONS.ar, ...V5_TRANSLATIONS.ar, ...V7_TRANSLATIONS.ar },
 };
 
 export function getTranslations(lang: LanguageCode): TranslationStrings {

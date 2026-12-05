@@ -2,8 +2,11 @@ import {
   AlignAction,
   CanvasImage,
   DiagramMode,
+  EdgeLineShape,
   EdgeRouting,
+  EdgeStyleOverride,
   FloatingText,
+  FreeLine,
   GroupBox,
   LayoutDirection,
   LayoutEdge,
@@ -16,6 +19,7 @@ import {
   ParsedEdge,
   ParsedNode,
   Point,
+  ResolvedFreeLineRoute,
 } from '../types/diagram';
 import { getShapeDefinition } from '../data/shapes';
 
@@ -636,13 +640,209 @@ function getPolylineMidpoint(pts: Point[]): Point {
   return pts[Math.floor(pts.length / 2)];
 }
 
+function buildSmoothSplinePath(pts: Point[]): string {
+  if (pts.length === 0) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  if (pts.length === 2) {
+    return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L ${pts[1].x.toFixed(1)} ${pts[1].y.toFixed(1)}`;
+  }
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  const tension = 0.22;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[Math.max(0, i - 1)];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
+    const p3 = pts[Math.min(pts.length - 1, i + 2)];
+    const c1x = p1.x + (p2.x - p0.x) * tension;
+    const c1y = p1.y + (p2.y - p0.y) * tension;
+    const c2x = p2.x - (p3.x - p1.x) * tension;
+    const c2y = p2.y - (p3.y - p1.y) * tension;
+    d += ` C ${c1x.toFixed(1)} ${c1y.toFixed(1)}, ${c2x.toFixed(1)} ${c2y.toFixed(1)}, ${p2.x.toFixed(1)} ${p2.y.toFixed(1)}`;
+  }
+  return d;
+}
+
+function buildOrthogonalPathPoints(
+  pts: Point[],
+  direction: LayoutDirection
+): Point[] {
+  if (pts.length <= 1) return pts;
+  const result: Point[] = [pts[0]];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const a = pts[i];
+    const b = pts[i + 1];
+    const dx = Math.abs(b.x - a.x);
+    const dy = Math.abs(b.y - a.y);
+    if (dx > 2 && dy > 2) {
+      if (direction === 'TB') {
+        result.push({ x: a.x, y: b.y });
+      } else {
+        result.push({ x: b.x, y: a.y });
+      }
+    }
+    result.push(b);
+  }
+  return result;
+}
+
+export function buildRouteWithWaypoints(
+  start: Point,
+  end: Point,
+  routing: EdgeLineShape,
+  direction: LayoutDirection,
+  waypoints: Point[]
+): { points: Point[]; pathD: string; labelPos: Point } {
+  const allPts: Point[] = [start, ...waypoints, end];
+  if (routing === 'straight') {
+    const pathD = allPts
+      .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
+      .join(' ');
+    return {
+      points: allPts,
+      pathD,
+      labelPos: getPolylineMidpoint(allPts),
+    };
+  }
+  if (routing === 'curved') {
+    return {
+      points: allPts,
+      pathD: buildSmoothSplinePath(allPts),
+      labelPos: getPolylineMidpoint(allPts),
+    };
+  }
+  if (routing === 'orthogonal') {
+    const orthoPts = buildOrthogonalPathPoints(allPts, direction);
+    return {
+      points: orthoPts,
+      pathD: buildRoundedPolylinePath(orthoPts, 8),
+      labelPos: getPolylineMidpoint(orthoPts),
+    };
+  }
+  // 'free' bend: smooth rounded corners through exact control points
+  return {
+    points: allPts,
+    pathD: buildRoundedPolylinePath(allPts, 14),
+    labelPos: getPolylineMidpoint(allPts),
+  };
+}
+
+export function computeFreeLineRoute(
+  line: FreeLine,
+  nodeById: Map<string, LayoutNode>,
+  direction: LayoutDirection
+): ResolvedFreeLineRoute {
+  const startNode = line.startNodeId ? nodeById.get(line.startNodeId) : undefined;
+  const endNode = line.endNodeId ? nodeById.get(line.endNodeId) : undefined;
+  const waypoints = Array.isArray(line.waypoints) ? line.waypoints : [];
+
+  const startRef: Point = startNode ? { x: startNode.x, y: startNode.y } : line.startPoint;
+  const endRef: Point = endNode ? { x: endNode.x, y: endNode.y } : line.endPoint;
+
+  const firstTarget = waypoints.length > 0 ? waypoints[0] : endRef;
+  const lastTarget = waypoints.length > 0 ? waypoints[waypoints.length - 1] : startRef;
+
+  const start = startNode ? getShapeAnchor(startNode, firstTarget) : line.startPoint;
+  const end = endNode ? getShapeAnchor(endNode, lastTarget) : line.endPoint;
+
+  if (waypoints.length > 0) {
+    const route = buildRouteWithWaypoints(start, end, line.routing, direction, waypoints);
+    return { line, start, end, ...route };
+  }
+
+  if (line.routing === 'curved') {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const isVert = Math.abs(dy) >= Math.abs(dx);
+    const c1 = isVert
+      ? { x: start.x, y: start.y + dy * 0.5 }
+      : { x: start.x + dx * 0.5, y: start.y };
+    const c2 = isVert
+      ? { x: end.x, y: end.y - dy * 0.5 }
+      : { x: end.x - dx * 0.5, y: end.y };
+    const pathD = `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} C ${c1.x.toFixed(1)} ${c1.y.toFixed(1)}, ${c2.x.toFixed(1)} ${c2.y.toFixed(1)}, ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
+    const labelPos = {
+      x: 0.125 * start.x + 0.375 * c1.x + 0.375 * c2.x + 0.125 * end.x,
+      y: 0.125 * start.y + 0.375 * c1.y + 0.375 * c2.y + 0.125 * end.y,
+    };
+    return { line, start, end, points: [start, c1, c2, end], pathD, labelPos };
+  }
+
+  if (line.routing === 'orthogonal') {
+    const dx = Math.abs(end.x - start.x);
+    const dy = Math.abs(end.y - start.y);
+    if (dx < 3 || dy < 3) {
+      const pts = [start, end];
+      return {
+        line,
+        start,
+        end,
+        points: pts,
+        pathD: `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} L ${end.x.toFixed(1)} ${end.y.toFixed(1)}`,
+        labelPos: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 },
+      };
+    }
+    const pts: Point[] =
+      direction === 'TB'
+        ? [
+            start,
+            { x: start.x, y: (start.y + end.y) / 2 },
+            { x: end.x, y: (start.y + end.y) / 2 },
+            end,
+          ]
+        : [
+            start,
+            { x: (start.x + end.x) / 2, y: start.y },
+            { x: (start.x + end.x) / 2, y: end.y },
+            end,
+          ];
+    return {
+      line,
+      start,
+      end,
+      points: pts,
+      pathD: buildRoundedPolylinePath(pts, 8),
+      labelPos: getPolylineMidpoint(pts),
+    };
+  }
+
+  // straight or free (0 waypoints)
+  const pts = [start, end];
+  return {
+    line,
+    start,
+    end,
+    points: pts,
+    pathD: `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} L ${end.x.toFixed(1)} ${end.y.toFixed(1)}`,
+    labelPos: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 },
+  };
+}
+
+export function snapshotLockedPositions(
+  nodes: LayoutNode[],
+  excludeIds?: Set<string>
+): Record<string, Point> {
+  const locked: Record<string, Point> = {};
+  for (const n of nodes) {
+    if (excludeIds && excludeIds.has(n.id)) continue;
+    locked[n.id] = { x: Math.round(n.x), y: Math.round(n.y) };
+  }
+  return locked;
+}
+
 export function computeEdgeRoute(
   source: LayoutNode,
   target: LayoutNode,
-  routing: EdgeRouting,
+  routing: EdgeLineShape,
   direction: LayoutDirection,
-  isBackEdge: boolean
+  isBackEdge: boolean,
+  waypoints?: Point[]
 ): { points: Point[]; pathD: string; labelPos: Point } {
+  if (waypoints && waypoints.length > 0) {
+    const start = getShapeAnchor(source, waypoints[0]);
+    const end = getShapeAnchor(target, waypoints[waypoints.length - 1]);
+    return buildRouteWithWaypoints(start, end, routing, direction, waypoints);
+  }
+  const effectiveRouting: EdgeRouting = routing === 'free' ? 'straight' : routing;
   if (source.id === target.id) {
     const rx = source.x + source.width / 2;
     const ry = source.y;
@@ -679,7 +879,7 @@ export function computeEdgeRoute(
           ? Math.max(source.x + source.width / 2, target.x + target.width / 2) + 52
           : Math.min(source.x - source.width / 2, target.x - target.width / 2) - 52;
 
-      if (routing === 'curved') {
+      if (effectiveRouting === 'curved') {
         const pathD = `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} C ${outerX.toFixed(1)} ${start.y.toFixed(1)}, ${outerX.toFixed(1)} ${end.y.toFixed(1)}, ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
         const midY = (start.y + end.y) / 2;
         const midX = 0.25 * start.x + 0.75 * outerX;
@@ -699,11 +899,11 @@ export function computeEdgeRoute(
       return {
         points: pts,
         pathD:
-          routing === 'straight'
+          effectiveRouting === 'straight'
             ? `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} L ${end.x.toFixed(1)} ${end.y.toFixed(1)}`
             : buildRoundedPolylinePath(pts, 10),
         labelPos:
-          routing === 'straight'
+          effectiveRouting === 'straight'
             ? { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
             : { x: outerX, y: (start.y + end.y) / 2 },
       };
@@ -722,7 +922,7 @@ export function computeEdgeRoute(
           ? Math.max(source.y + source.height / 2, target.y + target.height / 2) + 48
           : Math.min(source.y - source.height / 2, target.y - target.height / 2) - 48;
 
-      if (routing === 'curved') {
+      if (effectiveRouting === 'curved') {
         const pathD = `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} C ${start.x.toFixed(1)} ${outerY.toFixed(1)}, ${end.x.toFixed(1)} ${outerY.toFixed(1)}, ${end.x.toFixed(1)} ${end.y.toFixed(1)}`;
         return {
           points: [start, { x: (start.x + end.x) / 2, y: outerY }, end],
@@ -739,18 +939,18 @@ export function computeEdgeRoute(
       return {
         points: pts,
         pathD:
-          routing === 'straight'
+          effectiveRouting === 'straight'
             ? `M ${start.x.toFixed(1)} ${start.y.toFixed(1)} L ${end.x.toFixed(1)} ${end.y.toFixed(1)}`
             : buildRoundedPolylinePath(pts, 10),
         labelPos:
-          routing === 'straight'
+          effectiveRouting === 'straight'
             ? { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }
             : { x: (start.x + end.x) / 2, y: outerY },
       };
     }
   }
 
-  if (routing === 'straight') {
+  if (effectiveRouting === 'straight') {
     const start = getShapeAnchor(source, { x: target.x, y: target.y });
     const end = getShapeAnchor(target, { x: source.x, y: source.y });
     return {
@@ -760,7 +960,7 @@ export function computeEdgeRoute(
     };
   }
 
-  if (routing === 'curved') {
+  if (effectiveRouting === 'curved') {
     if (direction === 'TB') {
       const start = getShapeAnchor(source, { x: source.x, y: source.y + 1000 });
       const end = getShapeAnchor(target, { x: target.x, y: target.y - 1000 });
@@ -904,12 +1104,15 @@ export function computeDiagramLayout(params: {
   mode: DiagramMode;
   direction: LayoutDirection;
   routing: EdgeRouting;
+  manualPositions?: Record<string, Point>;
   manualOffsets: Record<string, ManualOffset>;
   nodeSizes?: Record<string, NodeSizeOverride>;
   nodeStyles?: Record<string, NodeStyleOverride>;
+  edgeStyles?: Record<string, EdgeStyleOverride>;
   groups?: GroupBox[];
   texts?: FloatingText[];
   images?: CanvasImage[];
+  freeLines?: FreeLine[];
 }): LayoutResult {
   const {
     nodes,
@@ -917,19 +1120,23 @@ export function computeDiagramLayout(params: {
     mode,
     direction,
     routing,
+    manualPositions,
     manualOffsets,
     nodeSizes,
     nodeStyles,
+    edgeStyles,
     groups = [],
     texts = [],
     images = [],
+    freeLines = [],
   } = params;
 
   if (
     nodes.length === 0 &&
     groups.length === 0 &&
     texts.length === 0 &&
-    images.length === 0
+    images.length === 0 &&
+    freeLines.length === 0
   ) {
     return {
       nodes: [],
@@ -960,20 +1167,28 @@ export function computeDiagramLayout(params: {
       height: 52,
       hasCustomSize: false,
     };
+    const locked = manualPositions?.[n.id];
+    const anchorX = locked ? locked.x : base.x;
+    const anchorY = locked ? locked.y : base.y;
     const offset = manualOffsets[n.id];
     const dx = offset?.dx ?? 0;
     const dy = offset?.dy ?? 0;
     const effectiveShape = nodeStyles?.[n.id]?.shape ?? n.shape;
+    const lockedMoved = Boolean(
+      locked && (Math.abs(locked.x - base.x) > 1 || Math.abs(locked.y - base.y) > 1)
+    );
     return {
       ...n,
       shape: effectiveShape,
-      autoX: base.x,
-      autoY: base.y,
-      x: base.x + dx,
-      y: base.y + dy,
+      autoX: anchorX,
+      autoY: anchorY,
+      x: anchorX + dx,
+      y: anchorY + dy,
       width: base.width,
       height: base.height,
-      hasManualOffset: Boolean(offset && (offset.dx !== 0 || offset.dy !== 0)),
+      hasManualOffset: Boolean(
+        (offset && (offset.dx !== 0 || offset.dy !== 0)) || lockedMoved
+      ),
       hasCustomSize: base.hasCustomSize,
     };
   });
@@ -987,7 +1202,16 @@ export function computeDiagramLayout(params: {
     const tgt = nodeById.get(e.target);
     if (!src || !tgt) continue;
     const isBack = backEdgeIds.has(e.id);
-    const route = computeEdgeRoute(src, tgt, routing, direction, isBack);
+    const override = edgeStyles?.[e.id];
+    const effectiveRouting: EdgeLineShape = override?.routing ?? routing;
+    const route = computeEdgeRoute(
+      src,
+      tgt,
+      effectiveRouting,
+      direction,
+      isBack,
+      override?.waypoints
+    );
     layoutEdges.push({
       ...e,
       points: route.points,
@@ -1018,6 +1242,16 @@ export function computeDiagramLayout(params: {
 
   for (const e of layoutEdges) {
     for (const p of e.points) {
+      minX = Math.min(minX, p.x - 24);
+      minY = Math.min(minY, p.y - 16);
+      maxX = Math.max(maxX, p.x + 24);
+      maxY = Math.max(maxY, p.y + 16);
+    }
+  }
+
+  for (const fl of freeLines) {
+    const resolved = computeFreeLineRoute(fl, nodeById, direction);
+    for (const p of resolved.points) {
       minX = Math.min(minX, p.x - 24);
       minY = Math.min(minY, p.y - 16);
       maxX = Math.max(maxX, p.x + 24);

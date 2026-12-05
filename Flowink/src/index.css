@@ -409,3 +409,58 @@ textarea:focus-visible,
     scroll-behavior: auto !important;
   }
 }
+
+/* Hide scrollbars cleanly for slim single-row mobile tool dock */
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Clean Print View: hide all UI chrome and print only the diagram canvas crisply */
+@media print {
+  @page {
+    margin: 12mm;
+  }
+
+  html,
+  body,
+  #root {
+    height: auto !important;
+    width: auto !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+  }
+
+  header,
+  nav,
+  aside,
+  [data-canvas-ui='true'],
+  [data-ui-overlay='true'],
+  [role='dialog'],
+  [role='status'],
+  [role='separator'],
+  [data-print-hide='true'] {
+    display: none !important;
+  }
+
+  main {
+    display: block !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    overflow: visible !important;
+  }
+
+  [data-testid='diagram-canvas'] {
+    border: none !important;
+    box-shadow: none !important;
+    border-radius: 0 !important;
+    width: 100vw !important;
+    height: 100vh !important;
+    overflow: visible !important;
+  }
+}
+
