@@ -1,6 +1,9 @@
 ﻿# FlowInk
 
-![Version](https://img.shields.io/badge/version-2.0.0-blue)
+[![Version](https://img.shields.io/badge/version-2.0.0-22c55e)](./package.json)
+[![Site](https://img.shields.io/badge/site-flowink.vercel.app-0f172a)](https://flowink.vercel.app/)
+[![Category](https://img.shields.io/badge/category-Web%20App-2563eb)](#english)
+[![License](https://img.shields.io/badge/License-CC%20BY%204.0-64748b)](./LICENSE)
 
 [Bahasa Indonesia](#bahasa-indonesia) | [English](#english)
 
