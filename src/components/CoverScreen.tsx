@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { TranslationStrings } from '../i18n/translations';
+import { FlowInkLogo } from './FlowInkLogo';
 
 interface CoverScreenProps {
   t: TranslationStrings;
@@ -205,26 +206,7 @@ export const CoverScreen: React.FC<CoverScreenProps> = ({
 
         {/* Cursive Handwriting SVG Signature + Neo-Brutalist Display Wordmark */}
         <div className="space-y-3 flex flex-col items-center">
-          <div className="flex items-center justify-center gap-3">
-            <span
-              aria-hidden="true"
-              className="cover-morph-box w-12 h-12 sm:w-14 sm:h-14 bg-[#C6F662] border-2 border-[#111111] shadow-[4px_4px_0px_#111111] flex items-center justify-center shrink-0"
-            >
-              <svg width="26" height="26" viewBox="0 0 20 20" fill="none">
-                <rect x="2" y="2" width="7" height="6" rx="1.5" fill="#111111" />
-                <rect x="11" y="12" width="7" height="6" rx="1.5" fill="#111111" />
-                <path
-                  d="M9 5H13.5C14.3 5 15 5.7 15 6.5V12"
-                  stroke="#111111"
-                  strokeWidth="2.2"
-                  strokeLinecap="round"
-                />
-              </svg>
-            </span>
-            <h1 className="font-display text-4xl sm:text-6xl font-extrabold tracking-tight text-[#111111] dark:text-[#F4F1EA]">
-              FlowInk
-            </h1>
-          </div>
+          <FlowInkLogo variant="cover" />
 
           {/* Cursive SVG Stroke-Drawing Flourish */}
           <svg
