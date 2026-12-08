@@ -1,11 +1,19 @@
-﻿# FlowInk
+﻿<p align="center">
+  <img src="./logo.svg" alt="FlowInk Logo" width="88" />
+</p>
 
-[![Version](https://img.shields.io/badge/version-2.0.0-22c55e)](./package.json)
-[![Site](https://img.shields.io/badge/site-flowink.vercel.app-0f172a)](https://flowink-studio.vercel.app/)
-[![Category](https://img.shields.io/badge/category-Web%20App-2563eb)](#english)
-[![License](https://img.shields.io/badge/License-CC%20BY%204.0-64748b)](./LICENSE)
+<h1 align="center">FlowInk</h1>
 
-[Bahasa Indonesia](#bahasa-indonesia) | [English](#english)
+<p align="center">
+  <a href="./package.json"><img src="https://img.shields.io/badge/version-2.0.0-22c55e" alt="Version" /></a>
+  <a href="https://flowink-studio.vercel.app/"><img src="https://img.shields.io/badge/site-flowink.vercel.app-0f172a" alt="Site" /></a>
+  <a href="#english"><img src="https://img.shields.io/badge/category-Web%20App-2563eb" alt="Category" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/License-CC%20BY%204.0-64748b" alt="License" /></a>
+</p>
+
+<p align="center">
+  <a href="#bahasa-indonesia">Bahasa Indonesia</a> | <a href="#english">English</a>
+</p>
 
 ---
 
