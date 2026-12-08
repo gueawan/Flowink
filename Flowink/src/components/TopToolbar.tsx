@@ -36,7 +36,6 @@ import {
 import { DEFAULT_CUSTOM_PALETTE, THEME_LIST } from '../data/templates';
 import { LANGUAGES, TranslationStrings } from '../i18n/translations';
 import { FileMenu } from './FileMenu';
-import { FlowInkLogo } from './FlowInkLogo';
 
 interface TopToolbarProps {
   projectName: string;
@@ -216,7 +215,26 @@ export const TopToolbar: React.FC<TopToolbarProps> = ({
             <Home className="w-4 h-4" aria-hidden="true" />
           </button>
 
-          <FlowInkLogo variant="toolbar" />
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0 select-none">
+            <span
+              className="w-8 h-8 rounded-[10px] bg-[#C6F662] border-2 border-[#111111] flex items-center justify-center shrink-0"
+              aria-hidden="true"
+            >
+              <svg width="18" height="18" viewBox="0 0 20 20" fill="none">
+                <rect x="2" y="2" width="7" height="6" rx="1.5" fill="#111111" />
+                <rect x="11" y="12" width="7" height="6" rx="1.5" fill="#111111" />
+                <path
+                  d="M9 5H13.5C14.3 5 15 5.7 15 6.5V12"
+                  stroke="#111111"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                />
+              </svg>
+            </span>
+            <span className="hidden sm:inline font-display text-base sm:text-xl font-extrabold tracking-tight text-[#111111] dark:text-[#F4F1EA] whitespace-nowrap">
+              FlowInk
+            </span>
+          </div>
 
           {/* File / Berkas Dropdown Trigger (Visible on Desktop, Tablet & Mobile) */}
           <div className="relative shrink-0">
